@@ -43,11 +43,13 @@ python -m http.server 8080 --bind 127.0.0.1
 
 - **Interactive board** — click-to-move or drag-and-drop, legal-move dots,
   capture rings, last-move and check highlights, promotion picker, board flip.
-- **Stockfish analysis** — depth slider (6–22), MultiPV 3, live eval bar,
+- **Stockfish analysis** — depth slider (6–22), four candidate searches, live eval bar,
   principal variations in SAN, best-move arrow, "Play best". Each suggestion
   shows its **win chance** for the side to move plus the percentage gap to the
   best move; the panel keeps its order stable instead of flipping between
-  near-equal moves while the search deepens.
+  near-equal moves while the search deepens. Candidates are compared only after
+  a complete iteration at the same depth. Bounded scores are excluded from exact
+  comparisons, and obsolete searches are cancelled as soon as the position changes.
 - **Coach** — a chess.com-style explanation panel with two mascots
   (**Coach Hikaru** 😎 and **Mittens** 🐱). Start from **Understand this position**
   in Analyze or choose Coach. Lessons explain what to examine first, why the
@@ -67,15 +69,21 @@ python -m http.server 8080 --bind 127.0.0.1
   differences, and a sample reply. Near-equal choices are identified as such.
 - **Opening coach + library** — 66 curated opening lines (deep Sicilian systems
   for Black, 1.e4 systems for White, plus 1.d4 main lines). The coach recognises
-  the opening from the longest matching SAN prefix and shows both sides' plans.
+  the deepest recognized opening position and shows both sides' plans.
+  Equivalent positions reached by a different move order are recognized as well.
   The searchable library modal includes an ECO code, main line, key ideas and a
   trap for every entry, with **Load & study** to set the line up on the board.
 - **Play vs computer** — choose White, Black, or random; 8 strength levels
-  (Stockfish Skill Level + depth). Illegal moves are blocked while it thinks.
+  (Stockfish Skill Level + depth and time budgets). Maximum searches up to depth
+  22 with six seconds per move; the actual reached depth depends on the device
+  and position. Illegal moves are blocked while it thinks. Search positions include
+  the played move history so Stockfish can account for repetitions.
 - **PGN import/export** — paste a PGN to load and analyze it move by move;
   export the current game. FEN load/copy is included too.
 - **Puzzles** — 12 verified forced mates (mate in 1 and 2) with hints and a
-  "show solution" walkthrough.
+  "show solution" walkthrough. Other legal solutions are accepted when a bounded
+  mate solver proves they force mate within the puzzle's remaining move limit
+  against every legal defense; their continuation replaces the sample line.
 - **Move navigation** — first / previous / next / last, clickable move list,
   arrow-key shortcuts.
 - **Consistent interface** — warm dark panels, green actions, shared design
@@ -125,8 +133,10 @@ chess/
 ├─ js/
 │  ├─ app.js        # UI, game state, modes
 │  ├─ coach.js      # rule-based explanations, mascots, move grading
-│  ├─ openings.js   # curated opening library + prefix matcher
+│  ├─ openings.js   # curated opening library + transposition matcher
 │  ├─ engine.js     # Stockfish UCI worker wrapper
+│  ├─ evaluation.js # shared evaluation/chance conversion
+│  ├─ mate.js       # bounded forced-mate proof for puzzle alternatives
 │  └─ puzzles.js    # verified puzzle positions + solutions
 ├─ vendor/
 │  ├─ chess.js      # chess.js 1.4.0 (rules, PGN, SAN)
@@ -137,6 +147,13 @@ chess/
 ## Notes
 
 - Analysis runs at full strength; Play mode applies the selected Skill Level.
+- Higher analysis depths (18–22) have a 20-second search budget. The displayed
+  depth is the completed search depth, which can be lower than the requested
+  limit. Hash memory adapts to the reported device memory (16–64 MB).
+- Coach grading uses estimated chance loss, with explicit handling for missed
+  forced mates. When available it compares moves from the same MultiPV search;
+  it does not replace deeper cached assessments with shallower ones. Tactical
+  explanations use direct attack rays, including blockers and defended pieces.
 - Coach explanations are generated locally from Stockfish and chess.js
   heuristics — no API key or network request is involved. Continuations are
   examples against strong resistance, and depend on search depth. Evaluation
@@ -147,3 +164,19 @@ chess/
 - The engine is GPLv3 software (see the license header in the vendored file).
 - If the engine dot stays red, make sure you opened the app via `http://`,
   not `file://`.
+
+## Validation
+
+Run the deterministic algorithm checks with Node.js:
+
+```sh
+node scripts/engine-test.mjs
+node scripts/evaluation-test.mjs
+node scripts/coach-test.mjs
+node scripts/mate-test.mjs
+```
+
+With the app served and Chrome/Edge exposing CDP on port 9222, run
+`node scripts/algorithms-browser.cjs`, `node scripts/coach-lesson-browser.cjs`,
+and `node scripts/design-browser.cjs` for real Stockfish and interface checks.
+Set `CHESS_URL` to test a different local or published address.

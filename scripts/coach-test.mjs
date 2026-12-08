@@ -45,6 +45,8 @@ ok(dragon?.id === 'dragon', `Dragon detected (got ${dragon?.id})`);
 ok(findOpening(['e4', 'e5'])?.id === undefined, 'short 1.e4 e5 is not an opening entry');
 ok(findOpening(['d4', 'd5', 'c4'])?.id === 'queens-gambit', 'Queen’s Gambit detected');
 ok(searchOpenings('sicilian').length >= 15, 'sicilian search returns a large set');
+ok(findOpening(['c4', 'e6', 'd4', 'd5'])?.id === 'qgd', 'QGD recognized after a move-order transposition');
+ok(findOpening(['e4'], '4k3/pppppppp/8/8/8/8/PPPPPPPP/4K3 w - - 0 1') === null, 'custom positions do not inherit an unrelated opening');
 
 // 3. Move inspection.
 const startFen = new Chess().fen();
@@ -97,6 +99,10 @@ const blackGood = classifyMove({
   bestUci: 'e7e5',
 });
 ok(blackGood.key === 'best', 'black best move');
+ok(classifyMove({ preEval: cp(1500), postEval: cp(1200), mover: 'w' }).key === 'excellent', 'large cp swing in a won position is not automatically a blunder');
+ok(classifyMove({ preEval: cp(0), postEval: cp(350), mover: 'b' }).key === 'blunder', 'chance loss is symmetric for Black');
+ok(classifyMove({ preEval: { cp: 0, mate: 2 }, postEval: { cp: 0, mate: 8 }, mover: 'w' }).key === 'excellent', 'preserving forced mate is not penalized for distance alone');
+ok(classifyMove({ preEval: { cp: 0, mate: 2 }, postEval: cp(1500), mover: 'w' }).missedMate === true, 'losing a proven mate is flagged even when the position remains winning');
 
 // 5. Coach output.
 const lines = [
@@ -188,6 +194,21 @@ const doubleCheckFork = realRoyalFork;
 ok(doubleCheckFork?.fork === true, 'check plus attack on rook detected as fork');
 ok(e4.openedLines.includes('f1'), 'e4 opens the f1 bishop diagonal');
 ok(e4.controlledCenter.includes('d5'), 'e4 pawn controls d5');
+// Compare the optimized attack rays against chess.js's independent attack map.
+const exchangeFen = '4k3/8/2p5/3p4/4P3/8/8/4K3 w - - 0 1';
+let attacksAgree = true;
+for (const fen of [startFen, castlingFen, forkFen, exchangeFen, '4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1', '4k3/P7/8/8/8/8/8/4K3 w - - 0 1']) {
+  const game = new Chess(fen);
+  for (const move of game.moves({ verbose: true })) {
+    const traits = inspectMove(fen, move.from + move.to + (move.promotion || ''));
+    game.move(move);
+    const expected = game.board().flat().filter(piece => piece && piece.color !== move.color && game.attackers(piece.square, move.color).includes(move.to)).map(piece => piece.square).sort();
+    const actual = traits.targets.map(target => target.square).sort();
+    if (JSON.stringify(expected) !== JSON.stringify(actual)) attacksAgree = false;
+    game.undo();
+  }
+}
+ok(attacksAgree, 'optimized tactical rays match chess.js for captures, blockers, en passant, castling, and promotions');
 const rookActivity = inspectMove('7k/8/8/8/8/8/8/R6K w - - 0 1', 'a1e1');
 ok(rookActivity?.fileActivity === 'open', 'rook on genuinely open file');
 
@@ -195,7 +216,6 @@ const variation = explainVariation(startFen, ['e2e4', 'e7e5', 'g1f3']);
 ok(variation.steps.map((step) => step.label).join(' ') === '1. e4 1… e5 2. Nf3', 'variation numbers both sides correctly');
 ok(variation.steps[2].fen.startsWith('rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/'), 'variation frame stores actual replayed position');
 ok(explainVariation(startFen, ['e2e4', 'e7e4', 'g1f3']).steps.length === 1, 'illegal continuation stops before inventing a move');
-const exchangeFen = '4k3/8/2p5/3p4/4P3/8/8/4K3 w - - 0 1';
 const exchange = explainVariation(exchangeFen, ['e4d5', 'c6d5']);
 ok(exchange.steps[1].note.includes('recaptures'), 'recapture explained as part of whole exchange');
 ok(exchange.materialChange === 0, 'exchange counts net material, not only first capture');

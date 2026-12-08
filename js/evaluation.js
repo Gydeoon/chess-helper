@@ -8,6 +8,11 @@ export function winChancePercent(score) {
 }
 
 export function evaluationBarState(score) {
+  if (score.winner) return {
+    percent: score.winner === 'w' ? 100 : 0,
+    label: score.winner === 'w' ? '1–0' : '0–1',
+    description: `Checkmate. ${score.winner === 'w' ? 'White' : 'Black'} wins`,
+  };
   const mate = score.mate != null;
   const pawns = score.cp / 100;
   const decimals = Math.abs(pawns) < 100 ? 2 : Math.abs(pawns) < 1000 ? 1 : 0;

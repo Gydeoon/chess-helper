@@ -5,6 +5,8 @@
 // readable coaching notes in the voice of one of the mascots.
 
 import { Chess } from '../vendor/chess.js';
+import { winChancePercent } from './evaluation.js';
+export { winChancePercent } from './evaluation.js';
 
 const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
 const NAME = {
@@ -83,12 +85,6 @@ function cpOf(score) {
   return score.cp;
 }
 
-export function winChancePercent(score) {
-  if (!score) return 50;
-  if (score.type === 'mate') return score.value > 0 ? 100 : 0;
-  return 100 / (1 + Math.exp(-0.00368208 * (score.value || 0)));
-}
-
 export function formatEval(score) {
   if (!score) return '0.00';
   if (score.type === 'mate') {
@@ -114,14 +110,19 @@ export function classifyMove({ preEval, postEval, mover, playedUci, bestUci }) {
   const before = cpOf(preEval);
   const after = cpOf(postEval);
   const loss = Math.max(0, Math.round(mover === 'w' ? before - after : after - before));
+  const chance = score => winChancePercent({ type: score.mate != null ? 'mate' : 'cp', value: score.mate ?? score.cp });
+  const chanceLoss = Math.max(0, (chance(preEval) - chance(postEval)) * (mover === 'w' ? 1 : -1));
+  const sign = mover === 'w' ? 1 : -1;
+  const missedMate = preEval.mate != null && preEval.mate * sign > 0 && !(postEval.mate != null && postEval.mate * sign > 0);
 
   let key = 'blunder';
-  if (loss <= 20) key = 'excellent';
-  else if (loss <= 50) key = 'good';
-  else if (loss <= 100) key = 'inaccuracy';
-  else if (loss <= 250) key = 'mistake';
+  if (chanceLoss <= 2) key = 'excellent';
+  else if (chanceLoss <= 5) key = 'good';
+  else if (chanceLoss <= 10) key = 'inaccuracy';
+  else if (chanceLoss <= 20) key = 'mistake';
+  if (missedMate && ['excellent', 'good'].includes(key)) key = 'inaccuracy';
 
-  return { key, ...VERDICTS[key], loss };
+  return { key, ...VERDICTS[key], loss: preEval.mate != null || postEval.mate != null ? null : loss, chanceLoss, missedMate };
 }
 
 /* ------------------------------------------------------------------ */
@@ -139,11 +140,25 @@ function squareCoord(square) {
 // Geometric attacks include the enemy king and defended friendly pieces.
 // Legal moves on an artificially changed turn miss checks and king forks.
 function attackedSquares(game, square, color) {
+  const piece = game.get(square);
+  if (!piece || piece.color !== color) return [];
   const result = [];
-  for (let file = 0; file < 8; file++) {
-    for (let rank = 0; rank < 8; rank++) {
-      const target = squareName(file, rank);
-      if (game.attackers(target, color).includes(square)) result.push(target);
+  const [file, rank] = squareCoord(square);
+  const diagonal = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+  const straight = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  const directions = piece.type === 'p' ? [[-1, color === 'w' ? 1 : -1], [1, color === 'w' ? 1 : -1]]
+    : piece.type === 'n' ? [[1, 2], [2, 1], [-1, 2], [-2, 1], [1, -2], [2, -1], [-1, -2], [-2, -1]]
+    : piece.type === 'b' ? diagonal : piece.type === 'r' ? straight : [...diagonal, ...straight];
+  const sliding = ['b', 'r', 'q'].includes(piece.type);
+  for (const [dx, dy] of directions) {
+    let x = file + dx;
+    let y = rank + dy;
+    while (x >= 0 && x < 8 && y >= 0 && y < 8) {
+      const target = squareName(x, y);
+      result.push(target);
+      if (!sliding || game.get(target)) break;
+      x += dx;
+      y += dy;
     }
   }
   return result;
@@ -691,16 +706,22 @@ export function buildCoach({
       text = `You’re still following opening theory — this is a known book move.`;
     } else {
       const pawns = (verdict.loss / 100).toFixed(1);
-      if (verdict.key === 'excellent') {
-        text = `Only about ${pawns} pawns below the engine’s choice — practically perfect.`;
-      } else if (verdict.key === 'good') {
-        text = `About ${pawns} pawns below the best move. Nothing to worry about.`;
-      } else if (verdict.key === 'inaccuracy') {
-        text = `You gave up roughly ${pawns} pawns of evaluation.`;
-      } else if (verdict.key === 'mistake') {
-        text = `The evaluation worsens by about ${pawns} pawns compared with the earlier engine assessment.`;
+      if (verdict.chanceLoss != null) {
+        text = `Estimated chances fell by ${verdict.chanceLoss.toFixed(1)} percentage points.`;
+        if (verdict.loss != null) text += ` The engine evaluation changed by ${pawns} pawns; this is not necessarily material lost.`;
+        if (verdict.missedMate) text += ' A forced mate was available before this move; the new search no longer confirms it.';
       } else {
-        text = `The evaluation worsens sharply, by roughly ${pawns} pawns. That is an evaluation change, not necessarily material actually lost.`;
+        if (verdict.key === 'excellent') {
+          text = `Only about ${pawns} pawns below the engine’s choice — practically perfect.`;
+        } else if (verdict.key === 'good') {
+          text = `About ${pawns} pawns below the best move. Nothing to worry about.`;
+        } else if (verdict.key === 'inaccuracy') {
+          text = `You gave up roughly ${pawns} pawns of evaluation.`;
+        } else if (verdict.key === 'mistake') {
+          text = `The evaluation worsens by about ${pawns} pawns compared with the earlier engine assessment.`;
+        } else {
+          text = `The evaluation worsens sharply, by roughly ${pawns} pawns. That is an evaluation change, not necessarily material actually lost.`;
+        }
       }
       if (verdict.bestSan) text += ` The engine preferred ${verdict.bestSan}.`;
       text += ` (${verdict.label})`;

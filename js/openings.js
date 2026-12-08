@@ -1,10 +1,11 @@
 // Curated opening library for the Coach tab.
 //
-// Lines are stored in SAN and are matched as a prefix of the moves actually
-// played on the board, so the deepest matching entry wins.
+// Lines are matched by position as well as SAN, including transpositions.
 //
 // tags: "e4" (White's 1.e4 repertoire), "sicilian" (Black's 1...c5 systems),
 //       "d4" (1.d4 / Indian defences)
+
+import { Chess } from '../vendor/chess.js';
 
 export const OPENINGS = [
   /* ---------------------------------------------------------------- */
@@ -1464,30 +1465,34 @@ export const OPENINGS = [
 /* Helpers                                                            */
 /* ------------------------------------------------------------------ */
 
-/**
- * Find the deepest opening whose moves are a prefix of the played SAN moves.
- * Returns the opening entry or null.
- */
-export function findOpening(sanMoves) {
-  let best = null;
-  let bestLength = 0;
+const positionKey = fen => fen.split(' ').slice(0, 4).join(' ');
+let openingPositions;
+const openingCache = new Map();
 
-  for (const opening of OPENINGS) {
-    if (opening.moves.length <= bestLength) continue;
-    if (opening.moves.length > sanMoves.length) continue;
-    let matches = true;
-    for (let i = 0; i < opening.moves.length; i++) {
-      if (opening.moves[i] !== sanMoves[i]) {
-        matches = false;
-        break;
-      }
-    }
-    if (matches) {
-      best = opening;
-      bestLength = opening.moves.length;
+export function findOpening(sanMoves, startFen = undefined) {
+  const cacheKey = `${startFen || ''}|${sanMoves.join(' ')}`;
+  if (openingCache.has(cacheKey)) return openingCache.get(cacheKey);
+  if (!openingPositions) {
+    openingPositions = new Map();
+    for (const opening of OPENINGS) {
+      const game = new Chess();
+      for (const san of opening.moves) game.move(san);
+      const key = positionKey(game.fen());
+      const previous = openingPositions.get(key);
+      if (!previous || previous.moves.length < opening.moves.length) openingPositions.set(key, opening);
     }
   }
-
+  let best = null;
+  const game = new Chess(startFen);
+  const initial = openingPositions.get(positionKey(game.fen()));
+  if (initial) best = initial;
+  for (const san of sanMoves) {
+    try { game.move(san); } catch { break; }
+    const opening = openingPositions.get(positionKey(game.fen()));
+    if (opening && (!best || opening.moves.length > best.moves.length)) best = opening;
+  }
+  if (openingCache.size >= 128) openingCache.delete(openingCache.keys().next().value);
+  openingCache.set(cacheKey, best);
   return best;
 }
 

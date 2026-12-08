@@ -17,4 +17,7 @@ assert.equal(evaluationBarState({ cp: 0, mate: 3 }).percent, 100);
 assert.equal(evaluationBarState({ cp: 0, mate: -3 }).percent, 0);
 assert.equal(evaluationBarState({ cp: 0, mate: 3 }).label, '#3');
 assert.equal(evaluationBarState({ cp: 0, mate: -3 }).label, '#−3');
+assert.equal(evaluationBarState({ winner: 'w' }).percent, 100);
+assert.equal(evaluationBarState({ winner: 'b' }).percent, 0);
+assert.equal(evaluationBarState({ winner: 'w' }).label, '1–0');
 console.log('PASS signed precision, extremes, shared probability scale, color symmetry, and mate evaluations');

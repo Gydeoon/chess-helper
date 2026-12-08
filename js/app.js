@@ -4,6 +4,7 @@ import { PUZZLES } from './puzzles.js';
 import { OPENINGS, findOpening, searchOpenings } from './openings.js';
 import { buildCoach, classifyMove, PERSONAS } from './coach.js';
 import { evaluationBarState, winChancePercent } from './evaluation.js';
+import { findForcedMate } from './mate.js';
 
 /* ------------------------------------------------------------------ */
 /* Constants                                                          */
@@ -19,13 +20,13 @@ const ANALYSIS_CANDIDATES = 4; // Main recommendation plus three alternatives.
 
 const LEVELS = [
   { label: '1 — Beginner', skill: 0, depth: 1 },
-  { label: '2 — Casual', skill: 2, depth: 2 },
-  { label: '3 — Easy', skill: 4, depth: 3 },
-  { label: '4 — Club', skill: 7, depth: 5 },
-  { label: '5 — Intermediate', skill: 10, depth: 7 },
-  { label: '6 — Advanced', skill: 14, depth: 9 },
-  { label: '7 — Strong', skill: 17, depth: 12 },
-  { label: '8 — Maximum', skill: 20, depth: 16 },
+  { label: '2 — Casual', skill: 2, depth: 3, movetime: 250 },
+  { label: '3 — Easy', skill: 4, depth: 5, movetime: 500 },
+  { label: '4 — Club', skill: 7, depth: 8, movetime: 800 },
+  { label: '5 — Intermediate', skill: 10, depth: 11, movetime: 1400 },
+  { label: '6 — Advanced', skill: 14, depth: 14, movetime: 2200 },
+  { label: '7 — Strong', skill: 17, depth: 18, movetime: 3500 },
+  { label: '8 — Maximum', skill: 20, depth: 22, movetime: 6000 },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -76,6 +77,7 @@ const analysisView = {
   depth: 0,
   bestCandidate: null,
   bestStreak: 0,
+  candidateDepth: 0,
   lastRender: 0,
 };
 
@@ -443,8 +445,6 @@ function userMove(from, to, promotion) {
 }
 
 function commitMove(move) {
-  if (state.ply < state.moves.length) state.moves.length = state.ply;
-
   const beforeFen = state.game.fen();
   const beforeBest = state.bestUci;
 
@@ -456,6 +456,7 @@ function commitMove(move) {
     return false;
   }
 
+  if (state.ply < state.moves.length) state.moves.length = state.ply;
   state.moves.push({ from: applied.from, to: applied.to, promotion: applied.promotion });
   state.ply = state.moves.length;
   state.selected = null;
@@ -473,6 +474,11 @@ function commitMove(move) {
 }
 
 function onPositionChanged() {
+  // Invalidate before the debounced replacement search, not 180ms later.
+  state.analysisToken += 1;
+  state.analysisBusy = false;
+  clearTimeout(state.analysisTimer);
+  engine.stop();
   state.bestUci = null;
   state.arrowUci = null;
   clearArrows();
@@ -566,6 +572,8 @@ function goToPly(target) {
   state.selected = null;
   state.legalTargets = [];
   state.analysisToken += 1;
+  state.playToken += 1;
+  state.engineThinking = false;
   state.bestUci = null;
   engine.stop();
   if (state.engineReady) setEngineStatus('ready', 'ok');
@@ -581,7 +589,7 @@ function goToPly(target) {
 
   if (state.mode === 'coach') updateCoachThinking();
   if (state.mode === 'analyze' || state.mode === 'coach') scheduleAnalysis();
-  if (state.mode === 'play') updatePlayUI();
+  if (state.mode === 'play') { updatePlayUI(); maybeEngineMove(); }
 }
 
 function computeSanList() {
@@ -751,13 +759,29 @@ function scheduleAnalysis() {
   state.analysisTimer = setTimeout(() => runAnalysis(), 180);
 }
 
+function searchHistory() {
+  return {
+    startFen: state.startFen,
+    moves: state.moves.slice(0, state.ply).map(move => move.from + move.to + (move.promotion || '')),
+  };
+}
+
 async function runAnalysis(force = false) {
+  clearTimeout(state.analysisTimer);
   if (!state.engineReady) {
     toast('Engine is still loading…', 'error');
     return;
   }
   if (!force && !state.autoAnalyze && state.mode !== 'coach') return;
   if (state.mode === 'play' && state.engineThinking) return;
+
+  if (state.game.isGameOver()) {
+    engine.stop();
+    setEvalBar(state.game.isCheckmate() ? { winner: state.game.turn() === 'w' ? 'b' : 'w' } : { cp: 0 });
+    setEngineStatus('ready', 'ok');
+    if (state.mode === 'coach') updateCoach();
+    return;
+  }
 
   const token = ++state.analysisToken;
   const fen = state.game.fen();
@@ -769,17 +793,19 @@ async function runAnalysis(force = false) {
   try {
     const result = await engine.search(fen, {
       depth: state.depth,
-      multipv: ANALYSIS_CANDIDATES,
+      movetime: state.depth >= 18 ? 20000 : null,
+      multipv: Math.min(ANALYSIS_CANDIDATES, state.game.moves().length),
+      ...searchHistory(),
       skill: 20,
       onUpdate: (update) => {
-        if (token !== state.analysisToken) return;
+        if (token !== state.analysisToken || state.game.fen() !== fen) return;
         // Throttle redraws; searches emit info lines very quickly.
         if (performance.now() - analysisView.lastRender < RENDER_INTERVAL_MS) return;
         handleAnalysisUpdate(update.lines, fen);
       },
     });
 
-    if (token !== state.analysisToken) return;
+    if (token !== state.analysisToken || state.game.fen() !== fen || result.cancelled) return;
     const finalLines = selectAnalysisSet(result.lines);
     const depth = finalLines[0]?.depth || state.depth;
     analysisView.set = finalLines;
@@ -809,12 +835,12 @@ function resetAnalysisView() {
   analysisView.depth = 0;
   analysisView.bestCandidate = null;
   analysisView.bestStreak = 0;
+  analysisView.candidateDepth = 0;
   analysisView.lastRender = 0;
 }
 
-// Stockfish interleaves MultiPV lines, so the latest info for each slot can
-// belong to different depths. Pick the deepest depth that has all 4 slots;
-// otherwise fall back to the newest partial group (only during the first ms).
+// Defensively group cached/returned snapshots by depth. The engine publishes
+// complete iterations; positions with fewer legal moves need fewer slots.
 function selectAnalysisSet(lines) {
   const byDepth = new Map();
 
@@ -844,6 +870,7 @@ function selectAnalysisSet(lines) {
 function handleAnalysisUpdate(lines, fen) {
   const candidate = selectAnalysisSet(lines);
   if (!candidate.length) return;
+  if (candidate[0].depth < analysisView.depth) return;
 
   const newBest = candidate[0].pv[0];
   const shown = analysisView.set;
@@ -874,9 +901,10 @@ function handleAnalysisUpdate(lines, fen) {
     return;
   }
 
-  analysisView.bestStreak =
-    analysisView.bestCandidate === newBest ? analysisView.bestStreak + 1 : 1;
+  if (analysisView.bestCandidate !== newBest) analysisView.bestStreak = 0;
+  if (analysisView.bestCandidate !== newBest || candidate[0].depth > analysisView.candidateDepth) analysisView.bestStreak += 1;
   analysisView.bestCandidate = newBest;
+  analysisView.candidateDepth = candidate[0].depth;
 
   if (analysisView.bestStreak >= 2) {
     analysisView.bestCandidate = null;
@@ -1047,9 +1075,12 @@ function clearLines() {
 
 function cacheEvaluation(fen, line, bestUci, lines = []) {
   if (!line?.score) return;
+  if ((coachState.evalCache.get(fen)?.depth || 0) > (line.depth || 0)) return;
   const turn = fen.split(' ')[1] || 'w';
   const white = whiteScore(line.score, turn);
-  if (coachState.evalCache.size > 500) coachState.evalCache.clear();
+  if (coachState.evalCache.size >= 500 && !coachState.evalCache.has(fen)) {
+    coachState.evalCache.delete(coachState.evalCache.keys().next().value);
+  }
   coachState.evalCache.set(fen, {
     cp: white.cp,
     mate: white.mate,
@@ -1085,7 +1116,7 @@ function coachReview() {
     fen, playedUci: move.from + move.to + (move.promotion || ''),
     san: uciToSanAt(fen, move.from + move.to + (move.promotion || '')),
     lines: cached?.lines || [], depth: cached?.depth || 0,
-    opening: findOpening(computeSanList().slice(0, state.ply - 1)),
+    opening: findOpening(computeSanList().slice(0, state.ply - 1), state.startFen),
     verdict: coachState.verdict,
   };
 }
@@ -1134,10 +1165,14 @@ function computeCoachVerdict(opening, sans) {
   const postEval = coachState.evalCache.get(state.game.fen());
   if (!preEval || !postEval) return;
 
-  const bestUci = last.beforeBest || preEval.bestUci || null;
+  const bestUci = preEval.bestUci || last.beforeBest || null;
+  // Prefer a comparison from one search and one depth when the played move
+  // was in MultiPV; otherwise avoid grading against an under-searched reply.
+  const playedLine = preEval.lines.find(line => line.pv?.[0] === playedUci);
+  if (!playedLine && postEval.depth < Math.max(6, preEval.depth - 2)) return;
   const verdict = classifyMove({
     preEval,
-    postEval,
+    postEval: playedLine ? whiteScore(playedLine.score, last.mover) : postEval,
     mover: last.mover,
     playedUci,
     bestUci,
@@ -1391,7 +1426,7 @@ function updateCoach() {
   }
 
   const sans = computeSanList().slice(0, state.ply);
-  const opening = findOpening(sans);
+  const opening = findOpening(sans, state.startFen);
   coachState.opening = opening;
   computeCoachVerdict(opening, sans);
 
@@ -1421,7 +1456,7 @@ function updateCoachThinking() {
   const person = PERSONAS[coachState.persona];
   if (!isCoachedTurn()) {
     renderCoach(buildCoach({ fen: state.game.fen(), playerColor: coachedColor(), review: coachReview(), persona: coachState.persona }));
-    renderOpeningCard(findOpening(computeSanList().slice(0, state.ply)));
+    renderOpeningCard(findOpening(computeSanList().slice(0, state.ply), state.startFen));
     return;
   }
   renderCoach({
@@ -1430,7 +1465,7 @@ function updateCoachThinking() {
     headline: 'Finding your next move…',
     blocks: [],
   });
-  renderOpeningCard(findOpening(computeSanList().slice(0, state.ply)));
+  renderOpeningCard(findOpening(computeSanList().slice(0, state.ply), state.startFen));
 }
 
 function setPersona(id) {
@@ -1998,21 +2033,28 @@ async function maybeEngineMove() {
 
   const level = LEVELS[state.level];
   const token = ++state.playToken;
+  const fen = state.game.fen();
   state.engineThinking = true;
   updatePlayUI();
   setEngineStatus('engine thinking…', 'busy');
 
   try {
-    const result = await engine.search(state.game.fen(), {
+    const result = await engine.search(fen, {
       depth: level.depth,
+      movetime: level.movetime,
+      ...searchHistory(),
       skill: level.skill,
       multipv: 1,
       timeoutMs: 20000,
     });
 
-    if (token !== state.playToken || state.mode !== 'play') return;
+    if (token !== state.playToken || state.mode !== 'play' || state.game.fen() !== fen || result.cancelled) return;
     if (state.ply !== state.moves.length) return;
-    if (result.best) commitMove(uciToMove(result.best));
+    if (result.best) {
+      const evaluation = result.lines.find(line => line.pv[0] === result.best);
+      if (evaluation) cacheEvaluation(fen, evaluation, result.best, result.lines);
+      commitMove(uciToMove(result.best));
+    }
   } catch (error) {
     console.error(error);
   } finally {
@@ -2092,12 +2134,18 @@ function puzzleUserMove(move) {
   const played = move.from + move.to + (move.promotion || '');
 
   if (played !== expected) {
-    state.selected = null;
-    state.legalTargets = [];
-    renderBoard();
-    flashWrong(move.from, move.to);
-    setPuzzleFeedback('Not the move — try again.', 'bad');
-    return false;
+    const continuation = findForcedMate(state.game.fen(), puzzleState.data.moves.length - puzzleState.step, played);
+    if (continuation) {
+      // Keep the original puzzle immutable; follow the proven alternate line.
+      puzzleState.data = { ...puzzleState.data, moves: [...puzzleState.data.moves.slice(0, puzzleState.step), ...continuation] };
+    } else {
+      state.selected = null;
+      state.legalTargets = [];
+      renderBoard();
+      flashWrong(move.from, move.to);
+      setPuzzleFeedback('This move does not force mate in time — try again.', 'bad');
+      return false;
+    }
   }
 
   puzzleState.userTurn = false;
@@ -2301,6 +2349,7 @@ function bindUi() {
   $('#autoAnalyze').addEventListener('change', (event) => {
     state.autoAnalyze = event.target.checked;
     if (state.autoAnalyze) scheduleAnalysis();
+    else clearTimeout(state.analysisTimer);
   });
 
   const depthInput = $('#depth');
@@ -2314,6 +2363,7 @@ function bindUi() {
 
   $('#analyzeBtn').addEventListener('click', () => runAnalysis(true));
   $('#stopBtn').addEventListener('click', () => {
+    clearTimeout(state.analysisTimer);
     state.analysisToken += 1;
     state.analysisBusy = false;
     engine.stop();
@@ -2455,6 +2505,7 @@ async function initEngine() {
     state.engineReady = true;
     setEngineStatus('ready', 'ok');
     updatePlayUI();
+    if (state.mode === 'play') maybeEngineMove();
     scheduleAnalysis();
   } catch (error) {
     console.error(error);
