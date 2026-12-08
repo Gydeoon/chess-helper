@@ -6,6 +6,8 @@ your browser, and Stockfish runs locally in a Web Worker.
 
 ## Open online
 
+**[Open Chess Helper](https://gydeoon.github.io/chess-helper/)**
+
 The app can be hosted on **GitHub Pages**. Visitors open the published HTTPS
 link directly: no installation, account, local server, or API key is needed.
 The Stockfish worker and WebAssembly file load from the same site and calculate
