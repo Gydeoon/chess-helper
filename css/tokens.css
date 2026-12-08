@@ -39,6 +39,7 @@
   --layout-sidebar: 400px;
   --layout-board-max: 640px;
   --layout-board-area: 676px;
+  --layout-eval-width: 48px;
 
   --color-surface-base: #000000;
   --color-surface-canvas: #20241f;

@@ -57,9 +57,10 @@
             <span class="player-turn">To move</span>
           </div>
           <div class="board-area">
-            <div class="evalbar" id="evalbar" title="Evaluation (White)">
+            <div class="evalbar" id="evalbar" role="img" aria-label="Evaluation unavailable" data-state="pending" title="Evaluation unavailable">
               <div class="evalbar-fill" id="evalFill"></div>
-              <span class="evalbar-text" id="evalText">0.00</span>
+              <span class="evalbar-midpoint" aria-hidden="true"></span>
+              <span class="evalbar-text" id="evalText" aria-hidden="true">—</span>
             </div>
 
             <div class="board-wrap">

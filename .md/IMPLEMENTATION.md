@@ -26,6 +26,8 @@ Analysis must emphasize the recommended SAN move and White-centric evaluation. A
 
 ## Component-level rules
 
+The evaluation rail must use the same logistic chance conversion as the analysis rows. Values must remain White-centric after a board flip, preserve two decimal places for ordinary scores, include the positive sign, and distinguish mate from pawn evaluations. Its 48px width must contain signed values without clipping. White's segment and label must follow White's physical side when flipped. The center tick marks equal chances. Before analysis, the rail must show an unavailable state instead of claiming a zero evaluation. Accessible labels must explain the score's perspective and the estimated nature of the percentage.
+
 | Family | Anatomy and variants | Interaction and responsive behavior |
 | --- | --- | --- |
 | Navigation | Brand, mode group, reset/flip actions | Must use native buttons and expose the selected mode through `aria-pressed`. Pointer, touch, Enter, and Space must activate them. Mode controls span a row on phones. |

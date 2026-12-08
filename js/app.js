@@ -3,6 +3,7 @@ import { StockfishEngine } from './engine.js';
 import { PUZZLES } from './puzzles.js';
 import { OPENINGS, findOpening, searchOpenings } from './openings.js';
 import { buildCoach, classifyMove, PERSONAS } from './coach.js';
+import { evaluationBarState, winChancePercent } from './evaluation.js';
 
 /* ------------------------------------------------------------------ */
 /* Constants                                                          */
@@ -704,31 +705,28 @@ function formatScore(score) {
 function syncEvalOrientation() {
   const bar = $('#evalbar');
   if (bar) bar.classList.toggle('flipped', state.flipped);
-  if (bar) {
-    bar.title = state.flipped ? 'Evaluation (White at top)' : 'Evaluation (White at bottom)';
-  }
 }
 
 function setEvalBar(score) {
   syncEvalOrientation();
-  let probability;
-  if (score.mate != null) {
-    probability = score.mate > 0 ? 1 : 0;
-  } else {
-    probability = 1 / (1 + Math.pow(10, -score.cp / 400));
-  }
-  probability = Math.max(0, Math.min(1, probability));
-  $('#evalFill').style.height = `${(probability * 100).toFixed(1)}%`;
-  const pawns = score.cp / 100;
-  $('#evalText').textContent = score.mate != null ? formatScore(score) : pawns.toFixed(Math.abs(pawns) < 10 ? 1 : 0);
-  $('#evalText').title = `White evaluation: ${formatScore(score)}`;
+  const view = evaluationBarState(score);
+  const bar = $('#evalbar');
+  bar.dataset.state = 'ready';
+  bar.title = `${view.description}. Estimated White chances: ${view.percent.toFixed(1)}%. Positive scores favor White; negative scores favor Black.`;
+  bar.setAttribute('aria-label', bar.title);
+  $('#evalFill').style.height = `${view.percent.toFixed(1)}%`;
+  $('#evalText').textContent = view.label;
+  $('#evalText').title = view.description;
 }
 
 function resetEvalBar() {
   syncEvalOrientation();
   $('#evalFill').style.height = '50%';
-  $('#evalText').textContent = '0.0';
-  $('#evalText').title = 'White evaluation: 0.00';
+  $('#evalbar').dataset.state = 'pending';
+  $('#evalbar').title = 'Evaluation unavailable. Analyze this position to see the assessment.';
+  $('#evalbar').setAttribute('aria-label', $('#evalbar').title);
+  $('#evalText').textContent = '—';
+  $('#evalText').title = 'Evaluation unavailable';
 }
 
 /* ------------------------------------------------------------------ */
@@ -895,15 +893,6 @@ function commitAnalysisView(lines, fen) {
   state.bestUci = lines[0]?.pv?.[0] ?? null;
   renderLines(lines, fen, analysisView.depth);
   updateBestArrow(state.bestUci, fen);
-}
-
-// Stockfish reports cp/mate from the side-to-move point of view. Convert that
-// to an estimated win chance (the classic logistic curve used by Lichess).
-function winChancePercent(score) {
-  if (!score) return 50;
-  if (score.type === 'mate') return score.value > 0 ? 100 : 0;
-  const cp = score.value;
-  return 100 / (1 + Math.exp(-0.00368208 * cp));
 }
 
 function renderLines(lines, fen, depth) {
