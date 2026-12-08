@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#20241f" />
+    <title>Chess Helper — local Stockfish analysis</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='10' fill='%23302e2b'/%3E%3Ctext x='50' y='74' font-size='66' text-anchor='middle' fill='%2381b64c'%3E%E2%99%9E%3C/text%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="css/styles.css" />
+    <link rel="stylesheet" href="css/interface.css" />
+  </head>
+  <body data-mode="analyze">
+    <a class="skip-link" href="#board">Skip to chessboard</a>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <svg class="logo" viewBox="0 0 45 45" aria-hidden="true"><use href="assets/pieces.svg#n" /></svg>
+          <div>
+            <h1>Chess Helper</h1>
+            <p>Study &amp; play</p>
+          </div>
+        </div>
+
+        <div class="modes" role="group" aria-label="Mode">
+          <button class="mode-btn active" data-mode="analyze" aria-pressed="true"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#analysis" /></svg>Analyze</button>
+          <button class="mode-btn" data-mode="coach" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#book" /></svg>Coach</button>
+          <button class="mode-btn" data-mode="play" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#play" /></svg>Play</button>
+          <button class="mode-btn" data-mode="puzzle" aria-pressed="false"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#puzzle" /></svg>Puzzles</button>
+        </div>
+
+        <div class="top-actions">
+          <button id="flipBtn" class="icon-btn" title="Flip board (f)" aria-label="Flip board"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#flip" /></svg></button>
+          <button id="resetBtn" class="icon-btn" title="Reset" aria-label="Reset"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#reset" /></svg></button>
+        </div>
+      </header>
+
+      <div id="fileWarning" class="warning">
+        You opened this file directly (<code>file://</code>). Stockfish needs a local web
+        server — run <code>start.bat</code> (or <code>python -m http.server 8080</code>) and open
+        <code>http://localhost:8080</code>.
+      </div>
+      <script>
+        if (location.protocol !== 'file:') {
+          document.getElementById('fileWarning').classList.add('hidden');
+        }
+      </script>
+
+      <main class="layout">
+        <section class="board-column">
+          <div id="topPlayer" class="player-rail">
+            <div class="player-avatar" aria-hidden="true"></div>
+            <div class="player-info"><strong class="player-name">Black</strong><span class="player-caption">Top side</span></div>
+            <span class="player-material" title="Material advantage"></span>
+            <span class="player-turn">To move</span>
+          </div>
+          <div class="board-area">
+            <div class="evalbar" id="evalbar" title="Evaluation (White)">
+              <div class="evalbar-fill" id="evalFill"></div>
+              <span class="evalbar-text" id="evalText">0.00</span>
+            </div>
+
+            <div class="board-wrap">
+              <div class="board" id="board" role="group" aria-label="Chess board" aria-describedby="boardHelp" tabindex="-1"></div>
+              <svg class="arrows" id="arrows" viewBox="0 0 8 8" aria-hidden="true"></svg>
+
+              <div class="promotion hidden" id="promotion" role="dialog" aria-modal="true" aria-labelledby="promotionTitle">
+                <div class="promo-box">
+                  <p id="promotionTitle">Choose a promotion piece</p>
+                  <div class="promo-choices" id="promoChoices"></div>
+                  <button class="btn ghost" id="promoCancel">Cancel</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="bottomPlayer" class="player-rail">
+            <div class="player-avatar" aria-hidden="true"></div>
+            <div class="player-info"><strong class="player-name">White</strong><span class="player-caption">Bottom side</span></div>
+            <span class="player-material" title="Material advantage"></span>
+            <span class="player-turn">To move</span>
+          </div>
+          <div class="board-meta">
+            <div id="status" class="status" role="status">White to move</div>
+            <div class="nav-row" aria-label="Game history">
+              <button id="firstBtn" class="icon-btn" title="First move" aria-label="First move"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#first" /></svg></button>
+              <button id="prevBtn" class="icon-btn" title="Previous move" aria-label="Previous move"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#previous" /></svg></button>
+              <button id="nextBtn" class="icon-btn" title="Next move" aria-label="Next move"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#next" /></svg></button>
+              <button id="lastBtn" class="icon-btn" title="Last move" aria-label="Last move"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#last" /></svg></button>
+            </div>
+          </div>
+          <p id="boardHelp" class="board-help">Select a piece, then a square. <span>Keyboard: arrows to move focus · Enter to select · Esc to cancel.</span></p>
+        </section>
+
+        <aside class="sidebar">
+          <section class="card" id="engineCard" aria-busy="true" data-state="loading">
+            <div class="card-head">
+              <h2>Analysis</h2>
+              <span class="dot" id="engineDot"></span>
+              <span id="engineStatus" class="muted small" role="status">loading…</span>
+              <span id="engineDepth" class="muted small depth-tag"></span>
+            </div>
+
+            <ul id="lines" class="lines">
+              <li class="muted">Finding the best continuation…</li>
+            </ul>
+            <p id="linesNote" class="lines-note muted small">Evaluation and estimated winning chances.</p>
+
+            <div class="btn-row analysis-actions">
+              <button id="playBestBtn" class="btn">Play best move</button>
+              <button id="analyzeBtn" class="btn ghost">Analyze</button>
+              <button id="stopBtn" class="icon-btn" aria-label="Stop analysis" title="Stop analysis"><svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#stop" /></svg></button>
+            </div>
+            <button id="explainPositionBtn" class="btn ghost explain-position" type="button">Understand this position <span aria-hidden="true">↗</span></button>
+
+            <details class="analysis-settings">
+              <summary>Analysis settings</summary>
+            <label class="row check-row">
+              <input type="checkbox" id="autoAnalyze" checked />
+              <span>Auto-analyze after moves</span>
+            </label>
+
+            <div class="row depth-row">
+              <label for="depth" class="muted small">Depth</label>
+              <input type="range" id="depth" min="6" max="22" value="14" />
+              <output id="depthVal" for="depth" class="mono">14</output>
+            </div>
+
+            </details>
+          </section>
+
+          <section class="card hidden" id="coachCard" data-view="idea">
+            <div class="card-head coach-head">
+              <h2>Coach</h2>
+              <div class="coach-pick">
+                <button class="coach-chip" data-coach="hikaru" type="button" aria-pressed="true">
+                  Hikaru
+                </button>
+                <button class="coach-chip" data-coach="mittens" type="button" aria-pressed="false">
+                  Mittens
+                </button>
+              </div>
+            </div>
+
+            <p id="coachSide" class="coach-side">Coaching White · bottom side</p>
+            <div class="coach-bubble-row">
+              <div class="avatar hikaru" id="coachAvatar">😎</div>
+              <div class="bubble">
+                <p class="bubble-name" id="coachName">Coach Hikaru</p>
+                <p class="bubble-text" id="coachSpeech">Let’s see what we’ve got.</p>
+                <p class="bubble-tag" id="coachTagline">read the position · understand the plan</p>
+              </div>
+            </div>
+
+            <div class="btn-row coach-actions">
+              <button id="coachPlayBtn" class="btn">Play move</button>
+              <button id="coachRefreshBtn" class="btn ghost">Reanalyze</button>
+            </div>
+            <div class="coach-tabs" role="group" aria-label="Lesson view">
+              <button type="button" data-lesson-view="idea" aria-pressed="true">Idea</button>
+              <button type="button" data-lesson-view="compare" aria-pressed="false">Compare <span>3</span></button>
+              <button type="button" data-lesson-view="explore" aria-pressed="false">Explore</button>
+            </div>
+            <div id="coachBlocks" class="coach-blocks"></div>
+
+            <section id="coachStudy" class="coach-study hidden" aria-labelledby="coachStudyTitle">
+              <div class="study-heading">
+                <h3 id="coachStudyTitle">If I play this, what happens?</h3>
+                <p class="muted small">Explore a sample engine line. Your game stays in place.</p>
+              </div>
+              <div id="coachVariations" class="study-variations" role="group" aria-label="Compare continuations"></div>
+              <div id="coachStudyBoard" class="study-board" role="img" aria-label="Position in the sample continuation"></div>
+              <div class="study-controls">
+                <button id="coachStudyPrev" class="icon-btn" type="button" aria-label="Previous step in continuation">‹</button>
+                <span id="coachStudyStep" class="muted small"></span>
+                <button id="coachStudyNext" class="icon-btn" type="button" aria-label="Next step in continuation">›</button>
+              </div>
+              <div id="coachStudyMoves" class="study-moves" role="group" aria-label="Steps in continuation"></div>
+              <p id="coachStudyNote" class="study-note" aria-live="polite"></p>
+              <p id="coachStudySummary" class="muted small"></p>
+            </section>
+
+            <details id="coachQuestion" class="coach-question hidden">
+              <summary><span class="muted small">Pause &amp; think</span><span id="coachQuestionText"></span></summary>
+              <p id="coachQuestionAnswer"></p>
+            </details>
+
+          </section>
+
+          <section class="card hidden" id="openingCard">
+            <div class="card-head">
+              <h2>Opening</h2>
+              <span class="muted small" id="openingEco"></span>
+            </div>
+            <p class="opening-name" id="openingName">Not in a known line</p>
+            <p class="muted small" id="openingSummary">Play some moves to see the opening.</p>
+            <div id="openingPlans"></div>
+            <div class="btn-row">
+              <button id="openingLibraryBtn" class="btn ghost">Opening library</button>
+              <button id="openingLineBtn" class="btn ghost">Study this line</button>
+            </div>
+          </section>
+
+          <section class="card" id="movesCard">
+            <div class="card-head">
+              <h2>Moves</h2>
+              <span id="moveCount" class="muted small"></span>
+            </div>
+            <ol id="moveList" class="move-list"></ol>
+            <div id="movesEmpty" class="moves-empty">
+              <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#moves" /></svg>
+              <div><p>Your game starts here</p><span>Make a move on the board to begin.</span></div>
+            </div>
+          </section>
+
+          <section class="card hidden" id="playCard">
+            <div class="card-head">
+              <h2>Play vs Computer</h2>
+            </div>
+            <label class="field">
+              <span>You play</span>
+              <select id="playSide">
+                <option value="w">White</option>
+                <option value="b">Black</option>
+                <option value="random">Random</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Level</span>
+              <select id="playLevel"></select>
+            </label>
+            <div class="btn-row">
+              <button id="newPlayBtn" class="btn">New game</button>
+            </div>
+            <p id="playStatus" class="muted small">Engine loading…</p>
+          </section>
+
+          <section class="card hidden" id="puzzleCard">
+            <div class="card-head">
+              <h2>Puzzles</h2>
+            </div>
+            <select id="puzzleSelect" aria-label="Choose a puzzle"></select>
+            <p id="puzzleFeedback" class="puzzle-feedback">Find the best move.</p>
+            <div class="btn-row">
+              <button id="hintBtn" class="btn ghost">Hint</button>
+              <button id="solutionBtn" class="btn ghost">Solution</button>
+              <button id="nextPuzzleBtn" class="btn">Next</button>
+            </div>
+          </section>
+
+          <details class="card import-card" id="pgnCard">
+            <summary>PGN / FEN <span class="muted small">Import &amp; export</span></summary>
+            <div class="import-content">
+              <textarea id="pgnText" rows="4" placeholder="Paste a PGN here…" aria-label="PGN notation" aria-describedby="pgnError" spellcheck="false" autocapitalize="off"></textarea>
+              <p id="pgnError" class="field-error hidden" role="status"></p>
+              <div class="btn-row">
+                <button id="importPgnBtn" class="btn">Load PGN</button>
+                <button id="exportPgnBtn" class="btn ghost">Export PGN</button>
+                <button id="copyPgnBtn" class="btn ghost">Copy</button>
+              </div>
+              <div class="fen-row">
+                <input id="fenOut" readonly aria-label="Current FEN" />
+                <button id="copyFenBtn" class="btn ghost">Copy FEN</button>
+              </div>
+              <div class="fen-row">
+                <input id="fenIn" placeholder="Load a FEN…" aria-label="Load FEN" aria-describedby="fenError" spellcheck="false" autocapitalize="off" />
+                <button id="loadFenBtn" class="btn">Load</button>
+              </div>
+              <p id="fenError" class="field-error hidden" role="status"></p>
+            </div>
+          </details>
+        </aside>
+      </main>
+    </div>
+
+    <div id="openingModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="openingModalTitle">
+      <div class="modal-box opening-box">
+        <div class="modal-head">
+          <h2 id="openingModalTitle">Opening library</h2>
+          <button id="openingCloseBtn" class="icon-btn" type="button" aria-label="Close">✕</button>
+        </div>
+
+        <input id="openingSearch" class="opening-search" type="search" placeholder="Search openings, ECO codes, ideas…" aria-label="Search openings, ECO codes, and ideas" autocomplete="off" />
+        <div class="filter-row">
+          <button class="filter active" data-filter="all" type="button" aria-pressed="true">All</button>
+          <button class="filter" data-filter="e4" type="button" aria-pressed="false">1.e4</button>
+          <button class="filter" data-filter="sicilian" type="button" aria-pressed="false">Black · Sicilian</button>
+          <button class="filter" data-filter="d4" type="button" aria-pressed="false">1.d4</button>
+        </div>
+
+        <div class="opening-body">
+          <ul id="openingList" class="opening-list"></ul>
+          <div id="openingDetail" class="opening-detail"></div>
+        </div>
+
+        <div class="btn-row modal-actions">
+          <button id="openingLoadBtn" class="btn" type="button">Load &amp; study</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast" role="status"></div>
+
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>

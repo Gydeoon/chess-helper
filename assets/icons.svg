@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <symbol id="flip" viewBox="0 0 24 24"><path d="M7 19V5m-4 4 4-4 4 4M17 5v14m-4-4 4 4 4-4"/></symbol>
+  <symbol id="reset" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/></symbol>
+  <symbol id="first" viewBox="0 0 24 24"><path d="M6 6v12m11-12-6 6 6 6"/></symbol>
+  <symbol id="previous" viewBox="0 0 24 24"><path d="m14 6-6 6 6 6"/></symbol>
+  <symbol id="next" viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></symbol>
+  <symbol id="last" viewBox="0 0 24 24"><path d="M18 6v12M7 6l6 6-6 6"/></symbol>
+  <symbol id="stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></symbol>
+  <symbol id="analysis" viewBox="0 0 24 24"><path d="M5 19V12m7 7V5m7 14V9"/></symbol>
+  <symbol id="book" viewBox="0 0 24 24"><path d="M12 6v14M3 4c4-1 6 0 9 2 3-2 5-3 9-2v14c-4-1-6 0-9 2-3-2-5-3-9-2z"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="m9 5 11 7-11 7zM4 5v14"/></symbol>
+  <symbol id="puzzle" viewBox="0 0 24 24"><path d="M4 9h5V6a3 3 0 1 1 6 0v3h5v5h-3a3 3 0 1 0 0 6H4z"/></symbol>
+  <symbol id="moves" viewBox="0 0 24 24"><path d="M5 5h14v14H5zM5 12h14M12 5v14M5 5h7v7H5zm7 7h7v7h-7z"/></symbol>
+</svg>
