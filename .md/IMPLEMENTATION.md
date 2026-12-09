@@ -12,6 +12,8 @@ The latest polish uses a single sidebar surface with section dividers, flat acti
 
 Board moves use a short 180ms translation; ordinary hover states use 160ms. Motion must respect reduced-motion preferences. The board should fit the desktop viewport together with its status and history controls; its maximum width is 640px and the sidebar width is 400px. Mobile controls must keep their 44px touch targets. Analysis settings are disclosed on demand. All three continuation alternatives remain available in Compare and all four lines remain available in Explore.
 
+Piece movement must use measured board pixels rather than guessed square percentages. A pointer drag must lift one centered SVG ghost above the board, keep the source piece as a low-opacity origin marker, highlight only legal destinations, and return the ghost smoothly when the drop is illegal. The selected-piece tap flow must remain available on touch; an unselected board touch must continue to scroll. Successful moves must animate captures, en passant, castling's two pieces, promotions, and backward history navigation without duplicating pieces. Pointer capture, Escape, blur, resize, scroll, and hidden-tab transitions must cancel safely. The motion layer must respect `prefers-reduced-motion`.
+
 The palette uses sage accents, warm ivory squares, and muted green surfaces. Player rows above and below the board must follow orientation, current turn, and mode. Material badges must derive from the displayed position (pawn 1, knight/bishop 3, rook 5, queen 9); they must not imply an engine evaluation. Rows must reserve space for the turn indicator so turns do not shift the layout. The desktop grid must contract together with the board when viewport height limits its size, preserving the gap to the sidebar.
 
 Analysis must emphasize the recommended SAN move and White-centric evaluation. Alternatives should use compact rows with a continuation and percentage difference. Their full estimated chances remain available to assistive technology and via row tooltips. Move history must show a clear empty state until the first move, then display aligned White/Black columns and expose the current step with `aria-current`. Native disclosure controls must keep keyboard behavior and show consistent chevrons.
@@ -23,6 +25,7 @@ Analysis must emphasize the recommended SAN move and White-centric evaluation. A
 - Actions must use accent, hover, pressed, and accent-ink tokens. Error, warning, focus, board, and evaluation colors have independent roles.
 - The sidebar and dialogs use `--radius-panel` (16px), boards use `--radius-sm`, and controls use `--radius-xs`. Section surfaces and actions are flat. Only boards and dialogs use depth shadows. The general transition token is 300ms; controls use the named 160ms fast token. Reduced-motion preferences must disable animation and transitions.
 - The original source documents must remain unchanged. Existing layout aliases map to semantic tokens so older structural rules can migrate incrementally. New component rules must not add hardcoded colors or local font/spacing exceptions.
+- `js/board-motion.js` owns pointer capture, drag ghosts, measured piece transitions, capture fades, and cancellation. `app.js` owns chess legality and state; the motion layer must never commit a move itself.
 
 ## Component-level rules
 
@@ -87,5 +90,6 @@ Content should be concise, confident, and specific to the decision. Visible UI r
 - [x] Verify reduced motion and inspect forced-colors focus.
 - [x] Run coach browser checks for both colors and all four continuation choices.
 - [x] Inspect desktop/mobile screenshots and run responsive regression checks, including narrow portrait and landscape.
+- [x] Verify centered pointer drag, source ghost, legal target, illegal return, captures, en passant, castling, undo, flip, promotion, touch scroll, and reduced motion.
 
 Verification uses `node scripts/design-browser.cjs`, `node scripts/coach-lesson-browser.cjs`, and the existing responsive browser checks against a local HTTP server and Chrome debugging port 9222. These checks cover the implemented flows and sampled colors; a full screen-reader and WCAG audit remains separate.

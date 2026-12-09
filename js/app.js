@@ -5,6 +5,7 @@ import { OPENINGS, findOpening, searchOpenings } from './openings.js';
 import { buildCoach, classifyMove, PERSONAS } from './coach.js';
 import { evaluationBarState, winChancePercent } from './evaluation.js';
 import { findForcedMate } from './mate.js';
+import { PieceDrag, snapshotPieces, animatePiece, fadeCapture } from './board-motion.js';
 
 /* ------------------------------------------------------------------ */
 /* Constants                                                          */
@@ -104,9 +105,25 @@ const $ = (selector) => document.querySelector(selector);
 const boardEl = $('#board');
 const arrowsEl = $('#arrows');
 const squares = [];
-let lastBoardPieces = new Map();
+let lastBoardState = null;
+let dragOrigin = null;
 
 const engine = new StockfishEngine('vendor/stockfish/stockfish-19-lite-single.js');
+const pieceDrag = new PieceDrag(boardEl, {
+  canStart: name => canDragFrom(name) && !state.game.isGameOver() && !state.pendingPromotion,
+  context: () => `${state.game.fen()}|${state.flipped}|${state.mode}`,
+  select: name => {
+    state.selected = name;
+    state.legalTargets = state.game.moves({ square: name, verbose: true });
+    renderBoard();
+  },
+  deselect: clearSelection,
+  isLegal: (from, to) => from !== to && state.selected === from && state.legalTargets.some(move => move.to === to),
+  drop: (from, to, rect) => {
+    dragOrigin = { from, to, rect };
+    try { userMove(from, to); } finally { dragOrigin = null; }
+  },
+});
 
 /* ------------------------------------------------------------------ */
 /* Board geometry                                                     */
@@ -155,17 +172,23 @@ function buildBoard() {
     });
     square.addEventListener('keydown', onBoardKeydown);
     square.addEventListener('click', onSquareClick);
-    square.addEventListener('dragstart', onDragStart);
-    square.addEventListener('dragover', onDragOver);
-    square.addEventListener('drop', onDrop);
-    square.addEventListener('dragend', onDragEnd);
     boardEl.appendChild(square);
     squares.push(square);
   }
 }
 
 function renderBoard() {
+  pieceDrag.sync();
   syncEvalOrientation();
+  const before = snapshotPieces(boardEl);
+  const fen = state.game.fen();
+  const forward = lastBoardState && state.ply === lastBoardState.ply + 1;
+  const backward = lastBoardState && state.ply === lastBoardState.ply - 1;
+  const animateMove = lastBoardState && lastBoardState.fen !== fen && lastBoardState.flipped === state.flipped && (forward || backward);
+  const motionMove = animateMove ? forward ? state.moves[state.ply - 1] : lastBoardState.move : null;
+  if (lastBoardState && (lastBoardState.flipped !== state.flipped || (lastBoardState.fen !== fen && !animateMove))) {
+    boardEl.getAnimations({ subtree: true }).forEach(animation => animation.cancel());
+  }
 
   const pieceMap = new Map();
   for (const row of state.game.board()) {
@@ -184,7 +207,8 @@ function renderBoard() {
     const isDark = (file + rank) % 2 === 0;
 
     square.dataset.square = name;
-    square.className = `square ${isDark ? 'dark' : 'light'}`;
+    const moving = square.querySelector('.piece')?.getAnimations().some(animation => animation.playState === 'running');
+    square.className = `square ${isDark ? 'dark' : 'light'}${moving ? ' is-moving' : ''}${pieceDrag.active?.from === name ? ' is-drag-origin' : ''}`;
 
     if (state.selected === name) square.classList.add('selected');
     if (last && (last.from === name || last.to === name)) square.classList.add('last');
@@ -193,27 +217,20 @@ function renderBoard() {
     const target = state.legalTargets.find((move) => move.to === name);
     if (target) square.classList.add(target.captured ? 'capture' : 'legal');
 
-    square.innerHTML = '';
+    square.querySelectorAll('.coord').forEach(label => label.remove());
 
     const piece = pieceMap.get(name);
     const pieceName = piece ? `${piece.color === 'w' ? 'White' : 'Black'} ${{ k: 'king', q: 'queen', r: 'rook', b: 'bishop', n: 'knight', p: 'pawn' }[piece.type]}` : 'empty';
     square.setAttribute('aria-label', `${name}, ${pieceName}${target ? ', legal destination' : ''}${checkedKing === name ? ', in check' : ''}`);
     square.setAttribute('aria-pressed', String(state.selected === name));
     square.setAttribute('aria-disabled', String(!interactionAllowed() || state.game.isGameOver()));
-    if (piece) {
-      const span = pieceGraphic(piece);
-      square.appendChild(span);
-      if (last && name === last.to && lastBoardPieces.get(name) !== `${piece.color}${piece.type}` && lastBoardPieces.get(last.from) === `${piece.color}${piece.type}` && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        const from = centerOf(last.from);
-        const to = centerOf(last.to);
-        square.classList.add('is-moving');
-        const animation = span.animate([
-          { transform: `translate(${(from.x - to.x) * 125}%, ${(from.y - to.y) * 125}%)` },
-          { transform: 'translate(0, 0)' },
-        ], { duration: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-duration-piece')) || 180, easing: 'cubic-bezier(.2,.7,.2,1)' });
-        animation.finished.then(() => square.classList.remove('is-moving')).catch(() => {});
-      }
+    const existing = square.querySelector('.piece:not(.piece-captured)');
+    if (existing && existing.dataset.piece !== (piece ? `${piece.color}${piece.type}` : null)) {
+      existing.getAnimations().forEach(animation => animation.cancel());
+      existing.remove();
+      square.classList.remove('is-moving');
     }
+    if (piece && !square.querySelector('.piece:not(.piece-captured)')) square.appendChild(pieceGraphic(piece));
 
     const row = Math.floor(index / 8);
     const col = index % 8;
@@ -230,11 +247,33 @@ function renderBoard() {
       square.appendChild(label);
     }
 
-    // Touch users tap a source and destination; native HTML dragging can
-    // otherwise intercept a long press or an attempt to scroll the page.
-    square.draggable = matchMedia('(any-pointer: fine)').matches && canDragFrom(name);
+    square.draggable = false;
+    square.dataset.movable = String(canDragFrom(name) && !state.game.isGameOver());
   });
-  lastBoardPieces = new Map([...pieceMap].map(([name, piece]) => [name, `${piece.color}${piece.type}`]));
+  if (motionMove) {
+    const from = forward ? motionMove.from : motionMove.to;
+    const to = forward ? motionMove.to : motionMove.from;
+    const moving = before.get(from);
+    const destination = squareEl(to).querySelector('.piece:not(.piece-captured)');
+    if (moving && destination && destination.dataset.piece[0] === moving.identity[0]) {
+      if (forward) {
+        const enPassant = moving.identity[1] === 'p' && from[0] !== to[0] && !before.has(to);
+        const capturedSquare = enPassant ? `${to[0]}${from[1]}` : to;
+        const captured = before.get(capturedSquare);
+        if (captured && captured.identity[0] !== moving.identity[0]) fadeCapture(boardEl, captured, capturedSquare);
+      }
+      animatePiece(destination, dragOrigin?.from === from && dragOrigin?.to === to ? dragOrigin.rect : moving.rect);
+      if (moving.identity[1] === 'k' && Math.abs(from.charCodeAt(0) - to.charCodeAt(0)) === 2) {
+        const kingTo = motionMove.to;
+        const rookFrom = `${kingTo[0] === 'g' ? 'h' : 'a'}${kingTo[1]}`;
+        const rookTo = `${kingTo[0] === 'g' ? 'f' : 'd'}${kingTo[1]}`;
+        const rook = squareEl(forward ? rookTo : rookFrom).querySelector('.piece:not(.piece-captured)');
+        const oldRook = before.get(forward ? rookFrom : rookTo);
+        if (rook && oldRook) animatePiece(rook, oldRook.rect);
+      }
+    }
+  }
+  lastBoardState = { fen, flipped: state.flipped, ply: state.ply, move: last ? { ...last } : null };
   renderPlayers();
 }
 
@@ -268,6 +307,7 @@ function renderPlayers() {
 function pieceGraphic(piece) {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.classList.add('piece', piece.color);
+  svg.dataset.piece = `${piece.color}${piece.type}`;
   svg.setAttribute('viewBox', '0 0 45 45');
   svg.setAttribute('aria-hidden', 'true');
   const use = document.createElementNS(SVG_NS, 'use');
@@ -369,49 +409,6 @@ function activate(name) {
   } else {
     clearSelection();
   }
-}
-
-let dragFrom = null;
-
-function onDragStart(event) {
-  const name = event.currentTarget.dataset.square;
-  if (!canDragFrom(name)) {
-    event.preventDefault();
-    return;
-  }
-  dragFrom = name;
-  try {
-    event.dataTransfer.setData('text/plain', name);
-    event.dataTransfer.effectAllowed = 'move';
-  } catch {
-    /* ignore */
-  }
-
-  state.selected = name;
-  state.legalTargets = state.game.moves({ square: name, verbose: true });
-  squares.forEach((square) => {
-    const targetName = square.dataset.square;
-    square.classList.toggle('selected', targetName === name);
-    const target = state.legalTargets.find((move) => move.to === targetName);
-    square.classList.toggle('legal', Boolean(target) && !target.captured);
-    square.classList.toggle('capture', Boolean(target) && Boolean(target.captured));
-  });
-}
-
-function onDragOver(event) {
-  if (dragFrom) event.preventDefault();
-}
-
-function onDrop(event) {
-  event.preventDefault();
-  const to = event.currentTarget.dataset.square;
-  const from = dragFrom || event.dataTransfer.getData('text/plain');
-  dragFrom = null;
-  if (from && to && from !== to) userMove(from, to);
-}
-
-function onDragEnd() {
-  dragFrom = null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1917,6 +1914,7 @@ function newGame() {
 
 function setMode(mode) {
   if (state.mode === mode) return;
+  pieceDrag.cancel();
 
   state.mode = mode;
   document.body.dataset.mode = mode;

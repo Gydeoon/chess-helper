@@ -41,8 +41,11 @@ python -m http.server 8080 --bind 127.0.0.1
 
 ## Features
 
-- **Interactive board** — click-to-move or drag-and-drop, legal-move dots,
-  capture rings, last-move and check highlights, promotion picker, board flip.
+- **Interactive board** — click-to-move or pointer drag with a centered lifted
+  piece, legal target preview, smooth illegal-drop return, capture fade, last-move
+  and check highlights, promotion picker, board flip. On touch screens, tapping
+  a piece selects it without blocking page scroll; dragging the selected piece
+  uses the same lifted-piece interaction.
 - **Stockfish analysis** — depth slider (6–22), four candidate searches, live eval bar,
   principal variations in SAN, best-move arrow, "Play best". Each suggestion
   shows its **win chance** for the side to move plus the percentage gap to the
@@ -132,6 +135,7 @@ chess/
 │  └─ interface.css # shared component styles and accessibility states
 ├─ js/
 │  ├─ app.js        # UI, game state, modes
+│  ├─ board-motion.js# pointer drag ghost and measured piece animation
 │  ├─ coach.js      # rule-based explanations, mascots, move grading
 │  ├─ openings.js   # curated opening library + transposition matcher
 │  ├─ engine.js     # Stockfish UCI worker wrapper
