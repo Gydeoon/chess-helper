@@ -135,7 +135,7 @@ chess/
 │  └─ interface.css # shared component styles and accessibility states
 ├─ js/
 │  ├─ app.js        # UI, game state, modes
-│  ├─ board-motion.js# pointer drag ghost and measured piece animation
+│  ├─ board-motion.js # pointer drag ghost and measured piece animation
 │  ├─ coach.js      # rule-based explanations, mascots, move grading
 │  ├─ openings.js   # curated opening library + transposition matcher
 │  ├─ engine.js     # Stockfish UCI worker wrapper

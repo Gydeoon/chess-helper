@@ -44,7 +44,7 @@ async function main() {
   const settle = () => evaluate(`Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect.getComputedTiming().endTime)).map(a => a.finished))`);
   const drag = async (from, to, inspect = null) => {
     await mouse('mousePressed', await center(from));
-    if (inspect) console.log('AFTER_PRESS', await evaluate(`({ active:Boolean(document.querySelector('.piece-drag')), dragging:document.querySelector('#board').classList.contains('is-dragging'), origin:document.querySelector('[data-square="${from}"]').className, probe:window.__pointerProbe })`));
+    if (inspect) assert(await evaluate(`Boolean(document.querySelector('.piece-drag')) && document.querySelector('#board').classList.contains('is-dragging')`));
     await mouse('mouseMoved', await center(to));
     await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
     if (inspect) await inspect();
@@ -75,6 +75,12 @@ async function main() {
     await settle();
     assert.equal(await evaluate(`document.querySelectorAll('#board .piece').length`), 32);
     console.log('PASS pointer-centered lifted piece, origin ghost, legal target, snap from release, and no duplicated move');
+
+    await load(initial);
+    await click('[data-square="e2"]');
+    assert.equal(await evaluate(`document.querySelector('[data-square="e2"]').getAttribute('aria-pressed')`), 'true', 'plain mouse click still selects');
+    await click('[data-square="e4"]');
+    assert(await evaluate(`document.querySelector('#fenOut').value.includes('4P3')`), 'click-to-move still commits');
 
     await load(initial);
     await drag('e2', 'e5');

@@ -137,6 +137,8 @@ export class PieceDrag {
     if (!drag.moved && target === drag.from) {
       drag.ghost.remove();
       if (drag.selected) this.callbacks.deselect();
+      // A plain mouse press still behaves like the original click-to-select
+      // interaction. Only a second press on the selected piece toggles it off.
       return;
     }
     if (target && this.callbacks.isLegal(drag.from, target)) {

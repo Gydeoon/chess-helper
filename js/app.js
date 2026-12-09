@@ -107,6 +107,7 @@ const arrowsEl = $('#arrows');
 const squares = [];
 let lastBoardState = null;
 let dragOrigin = null;
+let boardMotionIntent = null;
 
 const engine = new StockfishEngine('vendor/stockfish/stockfish-19-lite-single.js');
 const pieceDrag = new PieceDrag(boardEl, {
@@ -181,12 +182,13 @@ function renderBoard() {
   pieceDrag.sync();
   syncEvalOrientation();
   const before = snapshotPieces(boardEl);
+  const motionIntent = boardMotionIntent;
+  boardMotionIntent = null;
   const fen = state.game.fen();
-  const forward = lastBoardState && state.ply === lastBoardState.ply + 1;
-  const backward = lastBoardState && state.ply === lastBoardState.ply - 1;
-  const animateMove = lastBoardState && lastBoardState.fen !== fen && lastBoardState.flipped === state.flipped && (forward || backward);
-  const motionMove = animateMove ? forward ? state.moves[state.ply - 1] : lastBoardState.move : null;
-  if (lastBoardState && (lastBoardState.flipped !== state.flipped || (lastBoardState.fen !== fen && !animateMove))) {
+  const forward = motionIntent?.direction === 'forward';
+  const backward = motionIntent?.direction === 'backward';
+  const motionMove = motionIntent?.move || null;
+  if (lastBoardState && (lastBoardState.flipped !== state.flipped || (lastBoardState.fen !== fen && !motionMove))) {
     boardEl.getAnimations({ subtree: true }).forEach(animation => animation.cancel());
   }
 
@@ -263,12 +265,33 @@ function renderBoard() {
         if (captured && captured.identity[0] !== moving.identity[0]) fadeCapture(boardEl, captured, capturedSquare);
       }
       animatePiece(destination, dragOrigin?.from === from && dragOrigin?.to === to ? dragOrigin.rect : moving.rect);
+      if (backward) {
+        const replay = new Chess(state.game.fen());
+        try {
+          const undone = replay.move({ from: motionMove.from, to: motionMove.to, promotion: motionMove.promotion });
+          if (undone.captured) {
+            const restoredName = undone.flags.includes('e')
+              ? `${motionMove.to[0]}${motionMove.from[1]}`
+              : motionMove.to;
+            const restoredSquare = squareEl(restoredName);
+            if (!restoredSquare.querySelector('.piece:not(.piece-captured)')) {
+              const restored = pieceGraphic({ type: undone.captured, color: moving.identity[0] === 'w' ? 'b' : 'w' });
+              restored.classList.add('piece-restored');
+              restoredSquare.appendChild(restored);
+              restored.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120, easing: 'ease-out' });
+            }
+          }
+        } catch {
+          /* The board remains correct even if an imported history edge is unusual. */
+        }
+      }
       if (moving.identity[1] === 'k' && Math.abs(from.charCodeAt(0) - to.charCodeAt(0)) === 2) {
-        const kingTo = motionMove.to;
-        const rookFrom = `${kingTo[0] === 'g' ? 'h' : 'a'}${kingTo[1]}`;
-        const rookTo = `${kingTo[0] === 'g' ? 'f' : 'd'}${kingTo[1]}`;
-        const rook = squareEl(forward ? rookTo : rookFrom).querySelector('.piece:not(.piece-captured)');
-        const oldRook = before.get(forward ? rookFrom : rookTo);
+        const kingDestination = forward ? motionMove.to : motionMove.from;
+        const kingSide = kingDestination[0] === 'g' || motionMove.to[0] === 'g';
+        const rookFrom = `${forward ? (kingSide ? 'h' : 'a') : (kingSide ? 'f' : 'd')}${kingDestination[1]}`;
+        const rookTo = `${forward ? (kingSide ? 'f' : 'd') : (kingSide ? 'h' : 'a')}${kingDestination[1]}`;
+        const rook = squareEl(rookTo).querySelector('.piece:not(.piece-captured)');
+        const oldRook = before.get(rookFrom);
         if (rook && oldRook) animatePiece(rook, oldRook.rect);
       }
     }
@@ -466,6 +489,7 @@ function commitMove(move) {
     mover: applied.color,
   };
   coachState.verdict = null;
+  boardMotionIntent = { direction: 'forward', move: { from: applied.from, to: applied.to, promotion: applied.promotion } };
   onPositionChanged();
   return true;
 }
@@ -561,10 +585,14 @@ function rebuild() {
 
 function goToPly(target) {
   if (state.mode === 'puzzle') return;
+  const previousPly = state.ply;
   const ply = Math.max(0, Math.min(state.moves.length, target));
   if (ply === state.ply) return;
 
   state.ply = ply;
+  boardMotionIntent = Math.abs(ply - previousPly) === 1
+    ? { direction: ply > previousPly ? 'forward' : 'backward', move: state.moves[ply > previousPly ? ply - 1 : ply] }
+    : null;
   rebuild();
   state.selected = null;
   state.legalTargets = [];
