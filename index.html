@@ -207,6 +207,7 @@
           <section class="card" id="movesCard">
             <div class="card-head">
               <h2>Moves</h2>
+              <button id="reviewBtn" class="btn ghost" type="button" disabled>Review game</button>
               <span id="moveCount" class="muted small"></span>
             </div>
             <ol id="moveList" class="move-list"></ol>
@@ -214,6 +215,40 @@
               <svg class="ui-icon" aria-hidden="true"><use href="assets/icons.svg#moves" /></svg>
               <div><p>Your game starts here</p><span>Make a move on the board to begin.</span></div>
             </div>
+          </section>
+
+          <section class="card hidden" id="reviewCard">
+            <div class="card-head">
+              <h2>Game Review</h2>
+              <span id="reviewStatus" class="muted small">Run a review to grade the moves.</span>
+            </div>
+            <div id="reviewProgress" class="review-progress hidden" role="status">
+              <span class="review-spinner" aria-hidden="true"></span>
+              <span id="reviewProgressText">Preparing review…</span>
+            </div>
+            <p id="reviewSummary" class="review-summary muted small" aria-live="polite"></p>
+            <div class="review-players">
+              <section class="review-player" data-color="w" aria-labelledby="reviewWhiteTitle">
+                <div class="review-player-head">
+                  <h3 id="reviewWhiteTitle">White</h3>
+                  <strong id="reviewWhiteAccuracy" aria-label="White estimated accuracy">—</strong>
+                </div>
+                <div id="reviewWhiteCounts" class="review-counts"></div>
+              </section>
+              <section class="review-player" data-color="b" aria-labelledby="reviewBlackTitle">
+                <div class="review-player-head">
+                  <h3 id="reviewBlackTitle">Black</h3>
+                  <strong id="reviewBlackAccuracy" aria-label="Black estimated accuracy">—</strong>
+                </div>
+                <div id="reviewBlackCounts" class="review-counts"></div>
+              </section>
+            </div>
+            <div class="review-filter-row">
+              <span class="muted small">Move grades</span>
+              <button id="reviewClearFilter" class="btn ghost" type="button">Show all</button>
+            </div>
+            <ol id="reviewMoves" class="review-moves"></ol>
+            <p class="review-note muted small">Local Stockfish estimate. Brilliant and Great are conservative tactical labels, not official Chess.com ratings.</p>
           </section>
 
           <section class="card hidden" id="playCard">

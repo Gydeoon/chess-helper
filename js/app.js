@@ -2,7 +2,7 @@ import { Chess } from '../vendor/chess.js';
 import { StockfishEngine } from './engine.js';
 import { PUZZLES } from './puzzles.js';
 import { OPENINGS, findOpening, searchOpenings } from './openings.js';
-import { buildCoach, classifyMove, PERSONAS } from './coach.js';
+import { buildCoach, classifyMove, classifyReviewMove, reviewSacrifice, PERSONAS } from './coach.js';
 import { evaluationBarState, winChancePercent } from './evaluation.js';
 import { findForcedMate } from './mate.js';
 import { PieceDrag, snapshotPieces, animatePiece, fadeCapture } from './board-motion.js';
@@ -95,6 +95,30 @@ const coachState = {
   variation: 0,
   step: 0,
   view: 'idea',
+};
+
+const REVIEW_CATEGORIES = [
+  ['brilliant', 'Brilliant'],
+  ['great', 'Great'],
+  ['best', 'Best'],
+  ['excellent', 'Excellent'],
+  ['good', 'Good'],
+  ['book', 'Book'],
+  ['inaccuracy', 'Inaccuracy'],
+  ['mistake', 'Mistake'],
+  ['blunder', 'Blunder'],
+];
+
+const REVIEW_MARKS = {
+  brilliant: '✦', great: '★', best: '◆', excellent: 'Ex', good: 'Gd',
+  book: 'Bk', inaccuracy: '!', mistake: '×', blunder: '!!',
+};
+
+const reviewState = {
+  token: 0,
+  running: false,
+  results: null,
+  filter: null,
 };
 
 /* ------------------------------------------------------------------ */
@@ -465,6 +489,11 @@ function userMove(from, to, promotion) {
 }
 
 function commitMove(move) {
+  if (reviewState.running || reviewState.results) {
+    const wasRunning = reviewState.running;
+    invalidateReview();
+    if (wasRunning) engine.stop();
+  }
   const beforeFen = state.game.fen();
   const beforeBest = state.bestUci;
 
@@ -585,6 +614,10 @@ function rebuild() {
 
 function goToPly(target) {
   if (state.mode === 'puzzle') return;
+  if (reviewState.running) {
+    invalidateReview();
+    engine.stop();
+  }
   const previousPly = state.ply;
   const ply = Math.max(0, Math.min(state.moves.length, target));
   if (ply === state.ply) return;
@@ -663,6 +696,18 @@ function updateMoveList() {
       button.className = `move-san${state.ply === j + 1 ? ' current' : ''}`;
       button.dataset.ply = String(j + 1);
       button.textContent = sans[j];
+      const review = reviewState.results?.[j];
+      if (review) {
+        button.classList.add(`review-${review.key}`);
+        button.dataset.reviewKey = review.key;
+        button.title = `${review.label}. ${review.reason}`;
+        button.setAttribute('aria-label', `${sans[j]}, ${review.label}`);
+        const grade = document.createElement('span');
+        grade.className = 'move-grade';
+        grade.setAttribute('aria-hidden', 'true');
+        grade.textContent = REVIEW_MARKS[review.key] || review.icon;
+        button.appendChild(grade);
+      }
       if (state.ply === j + 1) button.setAttribute('aria-current', 'step');
       row.appendChild(button);
     }
@@ -685,6 +730,282 @@ function updateMoveList() {
   $('#prevBtn').disabled = locked || state.ply === 0;
   $('#nextBtn').disabled = locked || state.ply === state.moves.length;
   $('#lastBtn').disabled = locked || state.ply === state.moves.length;
+  updateReviewUi();
+}
+
+/* ------------------------------------------------------------------ */
+/* Game review                                                        */
+/* ------------------------------------------------------------------ */
+
+let reviewBookPositions = null;
+
+function reviewBookMove(beforeFen, afterFen) {
+  const position = fen => fen.split(' ').slice(0, 4).join(' ');
+  if (!reviewBookPositions) {
+    reviewBookPositions = new Set();
+    for (const opening of OPENINGS) {
+      const game = new Chess();
+      for (const san of opening.moves) {
+        const before = position(game.fen());
+        game.move(san);
+        reviewBookPositions.add(`${before}|${position(game.fen())}`);
+      }
+    }
+  }
+  return reviewBookPositions.has(`${position(beforeFen)}|${position(afterFen)}`);
+}
+
+function reviewTerminalScore(game) {
+  if (game.isCheckmate()) return { cp: 0, mate: game.turn() === 'w' ? -1 : 1 };
+  return { cp: 0, mate: null };
+}
+
+function reviewScore(score, turn) {
+  return score ? whiteScore(score, turn) : null;
+}
+
+function reviewGap(lines) {
+  if (!lines?.[0]?.score || !lines?.[1]?.score) return 0;
+  const value = score => score.type === 'mate' ? (score.value > 0 ? 10000 : -10000) : score.value;
+  return Math.max(0, value(lines[0].score) - value(lines[1].score));
+}
+
+function reviewReason(review, bestSan) {
+  const lead = bestSan ? ` The engine preferred ${bestSan}.` : '';
+  if (review.key === 'brilliant') return 'A top engine move sacrifices material, then recovers it or forces mate in the continuation.';
+  if (review.key === 'great') return 'The top choice: a decisive move, forced reply, or clear lead over the next candidate.';
+  if (review.key === 'best') return 'The engine’s top choice.';
+  if (review.key === 'book') return 'A known opening move.';
+  if (review.key === 'excellent') return 'Very close to the strongest move.';
+  if (review.key === 'good') return 'A sound move with only a small loss.';
+  if (review.key === 'inaccuracy') return `A small opportunity was missed.${lead}`;
+  if (review.key === 'mistake') return `This gives away a noticeable advantage.${lead}`;
+  if (review.key === 'blunder') return `A serious evaluation drop.${lead}`;
+  return 'Not enough engine information to grade this move.';
+}
+
+function reviewAccuracy(items) {
+  const graded = items.filter(item => Number.isFinite(item.chanceLoss));
+  if (!graded.length) return null;
+  const score = graded.reduce((total, item) => total + Math.max(0, 100 - item.chanceLoss * 1.35), 0);
+  return Math.round(score / graded.length);
+}
+
+function reviewCountMarkup(color, counts) {
+  return REVIEW_CATEGORIES
+    .map(([key, label]) => `<button type="button" class="review-count review-${key}" data-review-filter="${key}" data-review-color="${color}" aria-pressed="${reviewState.filter?.key === key && reviewState.filter?.color === color}" aria-label="${counts[key] || 0} ${label} moves for ${color === 'w' ? 'White' : 'Black'}; filter by ${label}"><span>${counts[key] || 0}</span>${label}</button>`)
+    .join('');
+}
+
+function updateReviewUi() {
+  const card = $('#reviewCard');
+  const button = $('#reviewBtn');
+  if (!card || !button) return;
+
+  button.disabled = !reviewState.running && (!state.engineReady || state.moves.length === 0 || (state.mode === 'play' && !state.game.isGameOver()));
+  button.classList.toggle('hidden', state.mode === 'puzzle');
+  button.title = state.mode === 'play' && !state.game.isGameOver() ? 'Finish the game or switch to Analyze to review it.' : 'Review the recorded game with Stockfish.';
+  button.textContent = reviewState.running ? 'Cancel review' : reviewState.results ? 'Review again' : 'Review game';
+  card.classList.toggle('hidden', state.mode === 'puzzle' || (!reviewState.running && !reviewState.results));
+  $('#reviewProgress').classList.toggle('hidden', !reviewState.running);
+
+  if (reviewState.running) {
+    $('#reviewStatus').textContent = 'Stockfish is checking each move…';
+    return;
+  }
+  if (!reviewState.results) return;
+
+  const items = reviewState.results;
+  const focusedFilter = document.activeElement?.matches('#reviewCard [data-review-filter]')
+    ? { key: document.activeElement.dataset.reviewFilter, color: document.activeElement.dataset.reviewColor }
+    : null;
+  const white = items.filter(item => item.color === 'w');
+  const black = items.filter(item => item.color === 'b');
+  const allCounts = list => list.reduce((counts, item) => { counts[item.key] = (counts[item.key] || 0) + 1; return counts; }, {});
+  const whiteAccuracy = reviewAccuracy(white);
+  const blackAccuracy = reviewAccuracy(black);
+  $('#reviewStatus').textContent = `${items.length} move${items.length === 1 ? '' : 's'} graded`;
+  const majorErrors = items.filter(item => ['mistake', 'blunder'].includes(item.key)).length;
+  const accuracyText = value => value == null ? '—' : `${value}%`;
+  $('#reviewSummary').textContent = `Estimated accuracy · White ${accuracyText(whiteAccuracy)} · Black ${accuracyText(blackAccuracy)} · ${majorErrors} major error${majorErrors === 1 ? '' : 's'}`;
+  $('#reviewWhiteAccuracy').textContent = whiteAccuracy == null ? '—' : `${whiteAccuracy}%`;
+  $('#reviewBlackAccuracy').textContent = blackAccuracy == null ? '—' : `${blackAccuracy}%`;
+  $('#reviewWhiteAccuracy').setAttribute('aria-label', `White estimated accuracy: ${whiteAccuracy ?? 'unavailable'} percent`);
+  $('#reviewBlackAccuracy').setAttribute('aria-label', `Black estimated accuracy: ${blackAccuracy ?? 'unavailable'} percent`);
+  $('#reviewWhiteCounts').innerHTML = reviewCountMarkup('w', allCounts(white));
+  $('#reviewBlackCounts').innerHTML = reviewCountMarkup('b', allCounts(black));
+  if (focusedFilter) card.querySelector(`[data-review-filter="${focusedFilter.key}"][data-review-color="${focusedFilter.color}"]`)?.focus({ preventScroll: true });
+
+  const visible = reviewState.filter ? items.filter(item => item.key === reviewState.filter.key && item.color === reviewState.filter.color) : items;
+  const list = $('#reviewMoves');
+  list.innerHTML = '';
+  for (const item of visible) {
+    const entry = document.createElement('li');
+    entry.className = `review-move review-${item.key}`;
+    const moveButton = document.createElement('button');
+    moveButton.type = 'button';
+    moveButton.dataset.ply = String(item.ply);
+    moveButton.className = 'review-move-button';
+    moveButton.title = item.reason;
+    moveButton.innerHTML = `<span class="review-move-number">${item.number}${item.color === 'w' ? '.' : '…'}</span><strong>${item.san}</strong><span class="review-badge">${item.icon} ${item.label}</span>`;
+    if (item.ply === state.ply) moveButton.setAttribute('aria-current', 'step');
+    entry.appendChild(moveButton);
+    const reason = document.createElement('p');
+    reason.className = 'review-move-reason';
+    reason.textContent = item.reason;
+    entry.appendChild(reason);
+    list.appendChild(entry);
+  }
+  if (!visible.length) {
+    const empty = document.createElement('li');
+    empty.className = 'muted small';
+    empty.textContent = 'No moves in this category.';
+    list.appendChild(empty);
+  }
+}
+
+function invalidateReview() {
+  reviewState.token += 1;
+  reviewState.running = false;
+  reviewState.results = null;
+  reviewState.filter = null;
+  document.querySelectorAll('#moveList .move-san[data-review-key]').forEach(button => {
+    button.classList.remove(`review-${button.dataset.reviewKey}`);
+    delete button.dataset.reviewKey;
+    button.removeAttribute('title');
+    button.removeAttribute('aria-label');
+    button.querySelector('.move-grade')?.remove();
+  });
+  updateReviewUi();
+}
+
+async function runGameReview() {
+  if (reviewState.running) {
+    invalidateReview();
+    engine.stop();
+    setEngineStatus('stopped');
+    scheduleAnalysis();
+    return;
+  }
+  if (!state.engineReady || !state.moves.length) {
+    toast('Play or load a game before reviewing it.', 'error');
+    return;
+  }
+  if (state.mode === 'puzzle' || (state.mode === 'play' && !state.game.isGameOver())) return;
+
+  const token = ++reviewState.token;
+  const moves = state.moves.map(move => ({ ...move }));
+  const startFen = state.startFen;
+  const sans = computeSanList();
+  const reviewDepth = Math.min(12, Math.max(8, state.depth));
+  reviewState.running = true;
+  reviewState.results = null;
+  reviewState.filter = null;
+  state.analysisToken += 1;
+  state.analysisBusy = false;
+  clearTimeout(state.analysisTimer);
+  engine.stop();
+  setEngineStatus('reviewing…', 'busy');
+  updateMoveList();
+
+  try {
+    const results = [];
+    const game = new Chess(startFen);
+    for (let index = 0; index < moves.length; index += 1) {
+      if (token !== reviewState.token) return;
+      const move = moves[index];
+      const beforeFen = game.fen();
+      const beforeTurn = game.turn();
+      const moveNumber = Number(beforeFen.split(' ')[5]);
+      const beforeGame = new Chess(beforeFen);
+      const prefix = moves.slice(0, index).map(item => item.from + item.to + (item.promotion || ''));
+      $('#reviewProgressText').textContent = `Reviewing move ${index + 1} of ${moves.length}…`;
+
+      const preResult = await engine.search(beforeFen, {
+        depth: reviewDepth,
+        movetime: 450,
+        multipv: Math.min(2, Math.max(1, beforeGame.moves().length)),
+        startFen,
+        moves: prefix,
+        skill: 20,
+        timeoutMs: 5000,
+      });
+      if (token !== reviewState.token || preResult.cancelled) return;
+      if (!preResult.lines[0]?.score) throw new Error('No complete evaluation for review');
+
+      const bestUci = preResult.lines[0]?.pv?.[0] || preResult.best || null;
+      const playedUci = move.from + move.to + (move.promotion || '');
+      const preEval = reviewScore(preResult.lines[0]?.score, beforeTurn);
+      const bestSan = bestUci ? uciToSanAt(beforeFen, bestUci) : '';
+      const applied = game.move({ from: move.from, to: move.to, promotion: move.promotion });
+      const afterFen = game.fen();
+      const afterTurn = game.turn();
+      let postResult = null;
+      let postEval;
+      if (game.isGameOver()) {
+        postEval = reviewTerminalScore(game);
+      } else {
+        postResult = await engine.search(afterFen, {
+          depth: reviewDepth,
+          movetime: 450,
+          multipv: 1,
+          startFen,
+          moves: moves.slice(0, index + 1).map(item => item.from + item.to + (item.promotion || '')),
+          skill: 20,
+          timeoutMs: 5000,
+        });
+        if (token !== reviewState.token || postResult.cancelled) return;
+        if (!postResult.lines[0]?.score) throw new Error('No complete reply evaluation for review');
+        postEval = reviewScore(postResult.lines[0]?.score, afterTurn);
+      }
+
+      // Compare candidates from the same search when possible.
+      const playedLine = preResult.lines.find(line => line.pv[0] === playedUci);
+      if (playedLine && !game.isGameOver()) postEval = reviewScore(playedLine.score, beforeTurn);
+
+      const sacrifice = bestUci === playedUci && reviewSacrifice(beforeFen, playedUci, postResult?.lines[0]?.pv);
+      const postForMover = postEval?.mate != null ? postEval.mate * (beforeTurn === 'w' ? 1 : -1) : null;
+      const forcedMate = postForMover != null && postForMover > 0;
+      const isBook = reviewBookMove(beforeFen, afterFen);
+      const moverSign = beforeTurn === 'w' ? 1 : -1;
+      const preForMover = preEval?.mate != null ? Math.sign(preEval.mate) * 10000 * moverSign : (preEval?.cp || 0) * moverSign;
+      const evaluatedPostForMover = postEval?.mate != null ? Math.sign(postEval.mate) * 10000 * moverSign : (postEval?.cp || 0) * moverSign;
+      const verifiedSacrifice = sacrifice && (evaluatedPostForMover >= 120 || evaluatedPostForMover - preForMover >= 100);
+      const review = classifyReviewMove({
+        preEval,
+        postEval,
+        mover: beforeTurn,
+        playedUci,
+        bestUci,
+        onlyMove: beforeGame.moves().length === 1,
+        forcedMate,
+        isSacrifice: verifiedSacrifice,
+        bestGap: reviewGap(preResult.lines),
+        isBook,
+      });
+      review.reason = reviewReason(review, bestSan);
+      review.san = sans[index] || applied.san;
+      review.ply = index + 1;
+      review.number = moveNumber;
+      review.color = beforeTurn;
+      review.bestSan = bestSan;
+      results.push(review);
+    }
+    if (token !== reviewState.token) return;
+    reviewState.results = results;
+    reviewState.running = false;
+    updateMoveList();
+    setEngineStatus('ready', 'ok');
+    toast(`Review complete: ${results.length} moves graded`);
+    scheduleAnalysis();
+  } catch (error) {
+    if (token !== reviewState.token) return;
+    console.error(error);
+    reviewState.running = false;
+    setEngineStatus('review failed', 'err');
+    updateReviewUi();
+    toast('Game review could not be completed.', 'error');
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -777,6 +1098,7 @@ function setEngineStatus(text, kind = '') {
 }
 
 function scheduleAnalysis() {
+  if (reviewState.running) return;
   if (!state.engineReady) return;
   if (state.mode !== 'analyze' && state.mode !== 'coach') return;
   if (state.mode === 'analyze' && !state.autoAnalyze) return;
@@ -792,6 +1114,7 @@ function searchHistory() {
 }
 
 async function runAnalysis(force = false) {
+  if (reviewState.running) invalidateReview();
   clearTimeout(state.analysisTimer);
   if (!state.engineReady) {
     toast('Engine is still loading…', 'error');
@@ -1506,6 +1829,7 @@ function setPersona(id) {
 
 function loadOpeningLine(opening) {
   if (!opening) return;
+  invalidateReview();
 
   const game = new Chess();
   const moves = [];
@@ -1811,6 +2135,8 @@ function loadPgn() {
 
   for (let i = 0; i < history.length; i++) game.undo();
 
+  invalidateReview();
+
   state.startFen = game.fen();
   state.moves = history.map((move) => ({
     from: move.from,
@@ -1880,6 +2206,7 @@ function loadFen() {
   }
 
   state.startFen = game.fen();
+  invalidateReview();
   state.moves = [];
   state.ply = 0;
   state.selected = null;
@@ -1907,6 +2234,7 @@ function loadFen() {
 /* ------------------------------------------------------------------ */
 
 function newGame() {
+  invalidateReview();
   state.startFen = DEFAULT_FEN;
   state.moves = [];
   state.ply = 0;
@@ -1943,6 +2271,10 @@ function newGame() {
 function setMode(mode) {
   if (state.mode === mode) return;
   pieceDrag.cancel();
+  if (reviewState.running) {
+    invalidateReview();
+    engine.stop();
+  }
 
   state.mode = mode;
   document.body.dataset.mode = mode;
@@ -2117,6 +2449,8 @@ function populatePuzzles() {
 function loadPuzzle(index) {
   const puzzle = PUZZLES[index];
   if (!puzzle) return;
+
+  invalidateReview();
 
   clearTimeout(puzzleState.replyTimer);
   puzzleState.replyTimer = null;
@@ -2388,7 +2722,9 @@ function bindUi() {
   depthInput.addEventListener('change', () => scheduleAnalysis());
 
   $('#analyzeBtn').addEventListener('click', () => runAnalysis(true));
+  $('#reviewBtn').addEventListener('click', runGameReview);
   $('#stopBtn').addEventListener('click', () => {
+    if (reviewState.running) invalidateReview();
     clearTimeout(state.analysisTimer);
     state.analysisToken += 1;
     state.analysisBusy = false;
@@ -2409,6 +2745,22 @@ function bindUi() {
   $('#moveList').addEventListener('click', (event) => {
     const button = event.target.closest('button[data-ply]');
     if (button) goToPly(Number(button.dataset.ply));
+  });
+
+  $('#reviewCard').addEventListener('click', (event) => {
+    const filterButton = event.target.closest('[data-review-filter]');
+    if (filterButton) {
+      const { reviewFilter: key, reviewColor: color } = filterButton.dataset;
+      reviewState.filter = reviewState.filter?.key === key && reviewState.filter?.color === color ? null : { key, color };
+      updateReviewUi();
+      return;
+    }
+    const moveButton = event.target.closest('#reviewMoves [data-ply]');
+    if (moveButton) goToPly(Number(moveButton.dataset.ply));
+  });
+  $('#reviewClearFilter').addEventListener('click', () => {
+    reviewState.filter = null;
+    updateReviewUi();
   });
 
   $('#importPgnBtn').addEventListener('click', loadPgn);
@@ -2529,6 +2881,7 @@ async function initEngine() {
   try {
     await engine.init();
     state.engineReady = true;
+    updateReviewUi();
     setEngineStatus('ready', 'ok');
     updatePlayUI();
     if (state.mode === 'play') maybeEngineMove();

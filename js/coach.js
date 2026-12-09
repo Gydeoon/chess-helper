@@ -65,6 +65,8 @@ export const PERSONAS = {
 };
 
 const VERDICTS = {
+  brilliant: { label: 'Brilliant', icon: '✦' },
+  great: { label: 'Great', icon: '★' },
   best: { label: 'Best move', icon: '✅' },
   excellent: { label: 'Excellent', icon: '✅' },
   good: { label: 'Good', icon: '👍' },
@@ -123,6 +125,64 @@ export function classifyMove({ preEval, postEval, mover, playedUci, bestUci }) {
   if (missedMate && ['excellent', 'good'].includes(key)) key = 'inaccuracy';
 
   return { key, ...VERDICTS[key], loss: preEval.mate != null || postEval.mate != null ? null : loss, chanceLoss, missedMate };
+}
+
+/**
+ * Review uses the same white-centric evaluation loss as Coach, then adds two
+ * deliberately conservative labels. A Brilliant move must be the engine's
+ * top move and contain a genuine tactical sacrifice; a Great move must be
+ * the top move and either be forced, create a forced mate, or clearly lead
+ * the next candidate. These are local estimates, not Chess.com's proprietary
+ * review labels.
+ */
+export function classifyReviewMove({
+  preEval,
+  postEval,
+  mover,
+  playedUci,
+  bestUci,
+  onlyMove = false,
+  forcedMate = false,
+  isSacrifice = false,
+  bestGap = 0,
+  isBook = false,
+}) {
+  const base = classifyMove({ preEval, postEval, mover, playedUci, bestUci });
+  if (isBook && ['best', 'excellent', 'good'].includes(base.key)) {
+    return { ...base, chanceLoss: base.chanceLoss ?? 0, key: 'book', ...VERDICTS.book };
+  }
+  if (base.key !== 'best') return base;
+  let key = 'best';
+  if (isSacrifice) key = 'brilliant';
+  else if (onlyMove || forcedMate || bestGap >= 70) key = 'great';
+  return { ...base, chanceLoss: 0, key, ...VERDICTS[key] };
+}
+
+// Verify a sacrifice across the whole reply line, including compensation.
+// Ordinary exchanges and an unrelated hanging piece do not qualify.
+export function reviewSacrifice(fen, playedUci, replyPv = []) {
+  const game = new Chess(fen);
+  const color = game.turn();
+  const opponent = color === 'w' ? 'b' : 'w';
+  const balance = () => game.board().flat().reduce((sum, piece) =>
+    sum + (piece ? VALUE[piece.type] * (piece.color === color ? 1 : -1) : 0), 0);
+  const initial = balance();
+  try {
+    const played = game.move({ from: playedUci.slice(0, 2), to: playedUci.slice(2, 4), promotion: playedUci[4] });
+    if (!replyPv.length) return false;
+    const replyUci = replyPv[0];
+    const reply = game.move({ from: replyUci.slice(0, 2), to: replyUci.slice(2, 4), promotion: replyUci[4] });
+    if (reply.to !== played.to || (VALUE[reply.captured] || 0) < 3 || initial - balance() < 2) return false;
+    for (const uci of replyPv.slice(1, 8)) {
+      game.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+      if (game.isCheckmate()) return game.turn() === opponent;
+      if (balance() >= initial) return true;
+      if (game.isGameOver()) break;
+    }
+  } catch {
+    return false;
+  }
+  return false;
 }
 
 /* ------------------------------------------------------------------ */

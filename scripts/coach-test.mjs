@@ -3,6 +3,8 @@ import { OPENINGS, findOpening, searchOpenings } from '../js/openings.js';
 import {
   buildCoach,
   classifyMove,
+  classifyReviewMove,
+  reviewSacrifice,
   inspectMove,
   winChancePercent,
   explainVariation,
@@ -99,6 +101,18 @@ const blackGood = classifyMove({
   bestUci: 'e7e5',
 });
 ok(blackGood.key === 'best', 'black best move');
+const reviewBest = { preEval: cp(0), postEval: cp(30), mover: 'w', playedUci: 'e2e4', bestUci: 'e2e4' };
+ok(classifyReviewMove({ ...reviewBest, isSacrifice: true }).key === 'brilliant', 'verified top-move sacrifice is brilliant');
+ok(classifyReviewMove({ ...reviewBest, onlyMove: true }).key === 'great', 'forced top move is great');
+ok(classifyReviewMove({ ...reviewBest, bestGap: 70 }).key === 'great', 'clearly separated top move is great');
+ok(classifyReviewMove({ ...reviewBest, playedUci: 'd2d4', isBook: true }).key === 'book', 'recognized opening move is book even when it is not the engine top move');
+ok(classifyReviewMove({ ...reviewBest, playedUci: 'd2d4', bestUci: 'e2e4', isSacrifice: true }).key !== 'brilliant', 'a non-best sacrifice is never brilliant');
+ok(reviewSacrifice('5r1k/6pp/7N/8/2Q5/8/8/6K1 w - - 0 1', 'c4g8', ['f8g8', 'h6f7']), 'queen sacrifice followed by smothered mate is verified');
+ok(!reviewSacrifice('3qk3/8/8/8/8/8/8/3QK3 w - - 0 1', 'd1d8', ['e8d8']), 'ordinary queen trade is not a sacrifice');
+ok(!reviewSacrifice('5r1k/6pp/7N/8/2Q5/8/8/6K1 w - - 0 1', 'c4g8', ['f8g8']), 'sacrifice without verified continuation is not Brilliant');
+for (const [after, expected] of [[-15, 'excellent'], [-40, 'good'], [-80, 'inaccuracy'], [-160, 'mistake'], [-350, 'blunder']]) {
+  ok(classifyReviewMove({ preEval: cp(0), postEval: cp(after), mover: 'w', playedUci: 'd2d4', bestUci: 'e2e4' }).key === expected, `review chance loss maps to ${expected}`);
+}
 ok(classifyMove({ preEval: cp(1500), postEval: cp(1200), mover: 'w' }).key === 'excellent', 'large cp swing in a won position is not automatically a blunder');
 ok(classifyMove({ preEval: cp(0), postEval: cp(350), mover: 'b' }).key === 'blunder', 'chance loss is symmetric for Black');
 ok(classifyMove({ preEval: { cp: 0, mate: 2 }, postEval: { cp: 0, mate: 8 }, mover: 'w' }).key === 'excellent', 'preserving forced mate is not penalized for distance alone');

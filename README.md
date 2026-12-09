@@ -53,6 +53,13 @@ python -m http.server 8080 --bind 127.0.0.1
   near-equal moves while the search deepens. Candidates are compared only after
   a complete iteration at the same depth. Bounded scores are excluded from exact
   comparisons, and obsolete searches are cancelled as soon as the position changes.
+- **Game Review** — review an imported PGN or completed game on demand. Local Stockfish
+  grades each move for both players, estimates accuracy, marks book moves and
+  Brilliant/Great/Best/Excellent/Good/Inaccuracy/Mistake/Blunder, and adds the
+  grade to move history. Filter by category to jump to the move and read the
+  engine's reason. Brilliant and Great are intentionally conservative local
+  estimates, not Chess.com's proprietary ratings. A review can be cancelled and
+  never changes the game position.
 - **Coach** — a chess.com-style explanation panel with two mascots
   (**Coach Hikaru** 😎 and **Mittens** 🐱). Start from **Understand this position**
   in Analyze or choose Coach. Lessons explain what to examine first, why the

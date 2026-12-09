@@ -18,6 +18,8 @@ The palette uses sage accents, warm ivory squares, and muted green surfaces. Pla
 
 Analysis must emphasize the recommended SAN move and White-centric evaluation. Alternatives should use compact rows with a continuation and percentage difference. Their full estimated chances remain available to assistive technology and via row tooltips. Move history must show a clear empty state until the first move, then display aligned White/Black columns and expose the current step with `aria-current`. Native disclosure controls must keep keyboard behavior and show consistent chevrons.
 
+Game Review must be user-initiated and analyze each recorded ply without changing the live game. It must present per-color estimated accuracy, move counts for Book, Brilliant, Great, Best, Excellent, Good, Inaccuracy, Mistake, and Blunder, a cancellable progress state, a category filter, and a reason for each grade. Selecting a reviewed move must navigate to that position. New moves, imported games, resets, and puzzle loads must invalidate stale grades; history navigation must retain valid grades. Accuracy and exceptional labels must be clearly described as local estimates, not official Chess.com metrics. Brilliant must require a best move plus a verified material sacrifice with a concrete evaluation payoff; Great must require a best move that was forced, leads to forced mate, or decisively separates from the next candidate. The review must not run automatically after every move.
+
 - `css/tokens.css` owns foundation values and semantic tokens. Components must reference semantic color tokens. `css/styles.css` owns structural layout; `css/interface.css` applies component presentation and interaction rules.
 - Typography must use `--font-family-primary`, the system font stack, and the documented 12/14/17/22/36/42px scale. Reading text uses `--line-height-reading`. Mobile form text uses the named 16px input token to prevent iOS zoom.
 - Spacing must use the 2/4/8/12/16/24/32/48px scale. The extracted `space.7=325.5px` is treated as a source-page measurement and normalized to 32px for reusable spacing.
@@ -36,6 +38,7 @@ The evaluation rail must use the same logistic chance conversion as the analysis
 | Navigation | Brand, mode group, reset/flip actions | Must use native buttons and expose the selected mode through `aria-pressed`. Pointer, touch, Enter, and Space must activate them. Mode controls span a row on phones. |
 | Actions | Primary green button, secondary bordered button, icon button | Must have a visible label or descriptive accessible name. Default, hover, focus-visible, and active states use shared tokens. Disabled controls must use native `disabled`, muted text, and no action shadow. Touch controls target at least 44px. |
 | Engine card | Heading, text status and dot, options, action group, results | Must expose loading with `aria-busy` and a text status. Errors must use text plus an error border; color alone is insufficient. Result rows wrap notation and preserve the existing stable ranking. The worker determines loading/error states rather than decorative delays. |
+| Game Review | Review/cancel action, progress, two player summaries, accuracy, category filters, graded move list | Must review only on request, expose progress as a status, support cancellation, and keep the game unchanged. Accuracy must be labeled estimated. Grade filters must use buttons with `aria-pressed`; each graded move must expose its label and reason and navigate to its history position. Stale results must clear after game changes. Touch targets must be at least 44px, and the panel must stack at 360px. |
 | Chessboard | 64 square buttons, pieces, coordinates, legal destinations, check/last/selected states | Must support pointer selection, touch selection, and desktop drag. Keyboard uses a single Tab stop, arrows to focus adjacent visible squares, Enter/Space to select or move, Home/End for row ends, Ctrl+Home/End for board ends, and Escape to clear selection. Squares must announce coordinate, piece, selection, and legal destination. Focus movement must follow displayed orientation. Inactive/game-over boards remain inspectable but must not accept moves. Square dimensions follow the eight-column board, including on narrow screens. |
 | Coaching | Side badge, persona group, speech, explanation blocks, comparisons, study board, question | Must retain bottom-side coaching and one main move plus up to three legal alternatives. Persona and continuation controls expose selection. Details use native `details`/`summary`. Long explanations must wrap. Study controls must leave the actual game unchanged. The study board is a labeled diagram, not an interactive move-entry board. |
 | Forms | Visible or accessible label, control, help/error text | Must keep a visible border, legible placeholder, focus ring, and descriptive inline error. Invalid FEN/PGN must set `aria-invalid`, reference an error with `aria-describedby`, and preserve the current game. Editing must clear the previous error. Read-only FEN remains selectable. |
@@ -56,6 +59,7 @@ The target is WCAG 2.2 AA; the checks below cover implemented interactions and d
 - Exactly one square must have `tabindex="0"`; all other board squares must use `-1`. Arrow keys within the board must not change move history. History shortcuts outside inputs and the board must continue to work.
 - Focus must remain visible and unobscured. Opening and promotion dialogs must cycle focus within themselves, block background interaction, and restore focus after dismissal.
 - Selected modes, personas, filters, openings, and continuations must expose their state to assistive technology. Colors must not be their only state indicator.
+- A keyboard user must be able to start/cancel a review, filter grades, clear a filter, and open a graded move; filter buttons must update `aria-pressed`. A completed review must grade exactly the recorded ply count, and changing the game must clear the report.
 - Invalid imports must expose an inline, associated error and preserve FEN. Errors must clear when the user edits the field. Empty library searches must expose a readable message.
 - Reduced-motion emulation must produce no component animation or transitions. Forced-colors mode must retain a visible focus ring and chessboard context.
 - At 320/390/768/1280px, pages must have no horizontal overflow; boards must remain square; coach alternatives and modal actions must remain reachable.
@@ -68,6 +72,7 @@ Content should be concise, confident, and specific to the decision. Visible UI r
 - Use “This FEN is invalid. Check its six fields and that both kings are present.” rather than an unexplained “Error”.
 - Use “No opening matches that search.” for an empty result.
 - Coaching must distinguish a close evaluation from a mistake and an evaluation loss from material actually lost.
+- Review copy should say “Estimated accuracy” and explain that Brilliant/Great are conservative local labels; it must not claim official Chess.com rating equivalence.
 
 ## Anti-patterns and prohibited implementations
 
@@ -85,6 +90,7 @@ Content should be concise, confident, and specific to the decision. Visible UI r
 - [x] Verify contrast pairs, including text, form borders, coordinates, and focus indicators (37 token pairs in `scripts/design-browser.cjs`).
 - [x] Play a legal move using keyboard, touch, and mouse; check history shortcuts outside the board.
 - [x] Verify promotion and opening focus traps, Escape, focus restoration, and inert backgrounds.
+- [x] Verify Review scoring, accuracy, book recognition, cancel, category filtering, move navigation, and stale-result invalidation.
 - [x] Verify invalid import handling and clearing errors on edit.
 - [x] Verify empty opening results and load behavior.
 - [x] Verify reduced motion and inspect forced-colors focus.
